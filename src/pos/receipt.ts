@@ -1,0 +1,188 @@
+/**
+ * Comprovante de venda (não fiscal) impresso ao fim da venda.
+ *
+ * - No app Windows (desktop/), a impressão vai direto para a impressora
+ *   térmica configurada, sem janela de impressão (ver desktop/src/printing.js).
+ * - No navegador, abre a impressão do sistema com o layout de bobina.
+ *
+ * Quando a NFC-e for integrada, este comprovante dá lugar ao DANFE NFC-e
+ * (mesmo caminho de impressão, com chave de acesso e QR Code).
+ */
+import { paymentLabel, type PaymentChoice } from "./config";
+import { formatCpf, round2 } from "./format";
+import { type CartLine, type SaleResult } from "./sale";
+
+export type Receipt = {
+	store: { name: string; address: string[] };
+	orderNumber: string;
+	/** ISO 8601 */
+	date: string;
+	operator: string;
+	seller: string | null;
+	customer: { name: string; cpf: string | null } | null;
+	lines: { name: string; sku: string | null; quantity: number; unitPrice: number; total: number }[];
+	subtotal: number;
+	discount: number;
+	cashback: number;
+	total: number;
+	payment: { label: string; installments: number; installmentValue: number | null };
+	cashReceived: number | null;
+	change: number | null;
+	cashbackEarned: { value: number; days: number | null } | null;
+	/** Abre a gaveta de dinheiro (vendas em dinheiro). */
+	openDrawer: boolean;
+};
+
+export function buildReceipt(args: {
+	storeName: string;
+	storeAddress: string[];
+	result: SaleResult;
+	lines: CartLine[];
+	discount: number;
+	cashback: number;
+	payment: PaymentChoice;
+	cashReceived: number | null;
+	operator: string;
+	seller: string | null;
+	customer: { name: string; cpf: string | null } | null;
+	cashbackEarned: number;
+	cashbackDays: number | null;
+}): Receipt {
+	const lines = args.lines.map((l) => ({
+		name: [l.productName, l.variantName].filter(Boolean).join(" · "),
+		sku: l.sku,
+		quantity: l.quantity,
+		unitPrice: l.unitPrice,
+		total: round2(l.unitPrice * l.quantity),
+	}));
+	const installments = args.payment.method.tipo === "credito" ? args.payment.installments : 1;
+	return {
+		store: { name: args.storeName, address: args.storeAddress },
+		orderNumber: args.result.number,
+		date: new Date().toISOString(),
+		operator: args.operator,
+		seller: args.seller,
+		customer: args.customer
+			? { name: args.customer.name, cpf: args.customer.cpf ? formatCpf(args.customer.cpf) : null }
+			: null,
+		lines,
+		subtotal: round2(lines.reduce((sum, l) => sum + l.total, 0)),
+		discount: args.discount,
+		cashback: args.cashback,
+		total: args.result.total,
+		payment: {
+			label: paymentLabel(args.payment),
+			installments,
+			installmentValue: installments > 1 ? round2(args.result.total / installments) : null,
+		},
+		cashReceived: args.cashReceived,
+		change: args.result.change,
+		cashbackEarned: args.cashbackEarned > 0 ? { value: args.cashbackEarned, days: args.cashbackDays } : null,
+		openDrawer: args.payment.method.tipo === "dinheiro",
+	};
+}
+
+// --- Layout HTML (impressora pelo driver do Windows / navegador) ------------
+
+const brl = (v: number) => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+const esc = (s: string) =>
+	s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+
+/** Logo preta (impressão térmica): endereço absoluto, o HTML é impresso fora da página. */
+const logoUrl = () =>
+	typeof window !== "undefined" ? `${window.location.origin}/brand/oriente-horizontal-black.png` : "";
+
+export function receiptHtml(r: Receipt, paperWidthMm: 58 | 80 = 80): string {
+	const when = new Date(r.date).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
+	const row = (label: string, value: string, strong = false) =>
+		`<div class="row${strong ? " strong" : ""}"><span>${esc(label)}</span><span>${esc(value)}</span></div>`;
+	const items = r.lines
+		.map(
+			(l) =>
+				`<tr><td class="name">${esc(l.name)}${
+					l.quantity > 1 || l.sku
+						? `<div class="muted">${[l.sku && esc(l.sku), l.quantity > 1 && `${brl(l.unitPrice)} cada`]
+								.filter(Boolean)
+								.join(" · ")}</div>`
+						: ""
+				}</td><td class="qty">${l.quantity}</td><td class="val">${brl(l.total)}</td></tr>`,
+		)
+		.join("");
+	const totalDiscount = round2(r.discount + r.cashback);
+	const itemCount = r.lines.reduce((sum, l) => sum + l.quantity, 0);
+	const contentWidth = paperWidthMm === 58 ? 48 : 72;
+	return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Venda #${esc(
+		r.orderNumber,
+	)}</title>
+<style>
+	@page { margin: 0; }
+	* { box-sizing: border-box; }
+	/* Largura = área imprimível do driver (não fixa), com 0,7 cm de margem à direita. */
+	body { margin: 0; padding: 3mm 7mm 3mm ${
+		(paperWidthMm - contentWidth) / 2
+	}mm; width: auto; max-width: ${paperWidthMm}mm; color: #000; background: #fff;
+		font: 11px/1.35 "Segoe UI", Arial, sans-serif; }
+	.center { text-align: center; }
+	.brand { font-size: 18px; font-weight: 700; letter-spacing: 5px; }
+	.logo { display: block; width: 70%; max-width: 52mm; margin: 0 auto 4px; }
+	.muted { font-size: 10px; }
+	hr { border: 0; border-top: 1px dashed #000; margin: 6px 0; }
+	.row { display: flex; justify-content: space-between; gap: 8px; }
+	.row span:last-child { white-space: nowrap; }
+	.strong { font-weight: 700; font-size: 13px; }
+	table { width: 100%; border-collapse: collapse; }
+	th { font-size: 10px; font-weight: 700; text-align: left; padding: 0 0 3px; border-bottom: 1px solid #000; }
+	td { padding: 3px 0; vertical-align: top; }
+	.qty { width: 9mm; text-align: center; }
+	.val { width: 19mm; text-align: right; white-space: nowrap; }
+	th.qty, th.val { text-align: inherit; }
+	th.qty { text-align: center; } th.val { text-align: right; }
+	.name .muted { margin-top: 1px; }
+	.info b { font-weight: 700; }
+	.title { font-weight: 700; margin: 2px 0; }
+</style></head><body>
+	<div class="center">
+		${logoUrl() ? `<img class="logo" src="${logoUrl()}" alt="ORIENTE">` : `<div class="brand">ORIENTE</div>`}
+		<div class="title">${esc(r.store.name)}</div>
+		${r.store.address.map((a) => `<div class="muted">${esc(a)}</div>`).join("")}
+	</div>
+	<hr>
+	<div class="center title">COMPROVANTE DE VENDA</div>
+	${row(`Pedido #${r.orderNumber}`, when)}
+	<div class="info">Vendedor: <b>${esc(r.seller || r.operator)}</b></div>
+	<div class="info">Cliente: <b>${r.customer ? esc(r.customer.name) : "Consumidor não identificado"}</b>${
+		r.customer?.cpf ? ` <span class="muted">CPF ${esc(r.customer.cpf)}</span>` : ""
+	}</div>
+	<hr>
+	<table>
+		<thead><tr><th>Item</th><th class="qty">Qtd</th><th class="val">Valor</th></tr></thead>
+		<tbody>${items}</tbody>
+	</table>
+	<hr>
+	${row(`Valor total (${itemCount} ${itemCount === 1 ? "item" : "itens"})`, brl(r.subtotal))}
+	${r.discount > 0 ? row("Desconto", `- ${brl(r.discount)}`) : ""}
+	${r.cashback > 0 ? row("Cashback usado", `- ${brl(r.cashback)}`) : ""}
+	${totalDiscount === 0 ? row("Desconto", brl(0)) : ""}
+	${row("Valor com desconto", brl(r.total))}
+	<hr>
+	${row("TOTAL PAGO", brl(r.total), true)}
+	${row("Forma de pagamento", r.payment.label)}
+	${
+		r.payment.installmentValue
+			? row("Parcelas", `${r.payment.installments}x de ${brl(r.payment.installmentValue)}`)
+			: ""
+	}
+	${r.cashReceived != null ? row("Valor recebido", brl(r.cashReceived)) : ""}
+	${r.change != null ? row("Troco", brl(r.change)) : ""}
+	${
+		r.cashbackEarned
+			? `<hr><div class="center">Você ganhou ${brl(r.cashbackEarned.value)} de cashback${
+					r.cashbackEarned.days ? `, válido por ${r.cashbackEarned.days} dias` : ""
+			  }.</div>`
+			: ""
+	}
+	<hr>
+	<div class="center title">NÃO É DOCUMENTO FISCAL</div>
+	<div class="center muted">Obrigado pela preferência!</div>
+</body></html>`;
+}

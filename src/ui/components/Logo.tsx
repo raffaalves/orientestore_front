@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
-const companyName = "ACME";
+const companyName = "Oriente";
 
 export const Logo = () => {
 	const pathname = usePathname();

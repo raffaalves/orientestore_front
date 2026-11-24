@@ -1,0 +1,224 @@
+# Frente de caixa (PDV). Todas as operações rodam com o token do usuário da
+# equipe logado, que precisa de MANAGE_ORDERS e MANAGE_USERS.
+
+query PosMe {
+	me {
+		id
+		email
+		firstName
+		lastName
+		isStaff
+		userPermissions {
+			code
+		}
+		accessibleChannels {
+			id
+			slug
+			name
+			currencyCode
+			isActive
+		}
+	}
+}
+
+fragment PosCustomer on User {
+	id
+	email
+	firstName
+	lastName
+	metadata {
+		key
+		value
+	}
+}
+
+query PosCustomerSearch($search: String, $metadata: [MetadataFilter!]) {
+	customers(first: 8, filter: { search: $search, metadata: $metadata }) {
+		edges {
+			node {
+				...PosCustomer
+			}
+		}
+	}
+}
+
+mutation PosCustomerCreate($input: UserCreateInput!) {
+	customerCreate(input: $input) {
+		user {
+			...PosCustomer
+		}
+		errors {
+			field
+			message
+			code
+		}
+	}
+}
+
+fragment PosVariant on ProductVariant {
+	id
+	name
+	sku
+	quantityAvailable
+	pricing {
+		price {
+			gross {
+				amount
+				currency
+			}
+		}
+	}
+}
+
+fragment PosProduct on Product {
+	id
+	name
+	thumbnail(size: 256) {
+		url
+		alt
+	}
+	variants {
+		...PosVariant
+	}
+}
+
+query PosProductSearch($search: String, $channel: String!) {
+	products(first: 24, channel: $channel, search: $search) {
+		edges {
+			node {
+				...PosProduct
+			}
+		}
+	}
+}
+
+query PosVariantBySku($sku: String!, $channel: String!) {
+	productVariant(sku: $sku, channel: $channel) {
+		...PosVariant
+		product {
+			...PosProduct
+		}
+	}
+}
+
+mutation PosDraftOrderCreate($input: DraftOrderCreateInput!) {
+	draftOrderCreate(input: $input) {
+		order {
+			id
+			isShippingRequired
+			total {
+				gross {
+					amount
+				}
+			}
+			shippingMethods {
+				id
+				name
+				active
+				price {
+					amount
+				}
+			}
+		}
+		errors {
+			field
+			message
+			code
+		}
+	}
+}
+
+mutation PosDraftOrderUpdate($id: ID!, $input: DraftOrderInput!) {
+	draftOrderUpdate(id: $id, input: $input) {
+		order {
+			id
+			total {
+				gross {
+					amount
+				}
+			}
+		}
+		errors {
+			field
+			message
+			code
+		}
+	}
+}
+
+mutation PosOrderDiscountAdd($orderId: ID!, $input: OrderDiscountCommonInput!) {
+	orderDiscountAdd(orderId: $orderId, input: $input) {
+		order {
+			id
+		}
+		errors {
+			field
+			message
+			code
+		}
+	}
+}
+
+mutation PosDraftOrderComplete($id: ID!) {
+	draftOrderComplete(id: $id) {
+		order {
+			id
+			number
+			isShippingRequired
+			total {
+				gross {
+					amount
+					currency
+				}
+			}
+			lines {
+				id
+				quantity
+				quantityToFulfill
+				allocations {
+					quantity
+					warehouse {
+						id
+					}
+				}
+			}
+		}
+		errors {
+			field
+			message
+			code
+		}
+	}
+}
+
+mutation PosOrderMarkAsPaid($id: ID!, $transactionReference: String) {
+	orderMarkAsPaid(id: $id, transactionReference: $transactionReference) {
+		order {
+			id
+			isPaid
+		}
+		errors {
+			field
+			message
+			code
+		}
+	}
+}
+
+mutation PosOrderFulfill($order: ID!, $input: OrderFulfillInput!) {
+	orderFulfill(order: $order, input: $input) {
+		errors {
+			field
+			message
+			code
+		}
+	}
+}
+
+mutation PosDraftOrderDelete($id: ID!) {
+	draftOrderDelete(id: $id) {
+		errors {
+			message
+		}
+	}
+}

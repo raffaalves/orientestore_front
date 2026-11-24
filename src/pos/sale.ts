@@ -1,0 +1,192 @@
+import { type Client } from "urql";
+import { assertNoErrors, mutate } from "./api";
+import { PICKUP_METHOD_NAME, paymentLabel, storeAddress, type PaymentChoice } from "./config";
+import { round2 } from "./format";
+import {
+	DiscountValueTypeEnum,
+	PosDraftOrderCompleteDocument,
+	PosDraftOrderCreateDocument,
+	PosDraftOrderDeleteDocument,
+	PosDraftOrderUpdateDocument,
+	PosOrderDiscountAddDocument,
+	PosOrderFulfillDocument,
+	PosOrderMarkAsPaidDocument,
+	type PosCustomerFragment,
+	type MetadataInput,
+} from "@/gql/graphql";
+
+export type CartLine = {
+	variantId: string;
+	productName: string;
+	variantName: string;
+	sku: string | null;
+	unitPrice: number;
+	quantity: number;
+	/** null = sem controle de estoque informado pela API */
+	maxQuantity: number | null;
+	thumbnail: string | null;
+};
+
+export type SaleInput = {
+	channelId: string;
+	channelSlug: string;
+	customer: PosCustomerFragment | null;
+	lines: CartLine[];
+	/** Desconto manual do caixa (R$). */
+	discount: number;
+	/** Cashback do cliente usado nesta venda (R$), aplicado como desconto. */
+	cashback: number;
+	/** E-mail do vendedor que recebe a venda. */
+	sellerEmail: string | null;
+	payment: PaymentChoice;
+	cashReceived: number | null;
+	expectedTotal: number;
+	onStep?: (step: string) => void;
+};
+
+export type SaleResult = {
+	number: string;
+	total: number;
+	change: number | null;
+	warnings: string[];
+};
+
+export async function finalizeSale(client: Client, input: SaleInput): Promise<SaleResult> {
+	const { customer, channelSlug, payment, cashReceived, expectedTotal, onStep } = input;
+	const label = paymentLabel(payment);
+	const isCash = payment.method.tipo === "dinheiro";
+	const address = {
+		...storeAddress(channelSlug),
+		firstName: customer?.firstName || "Consumidor",
+		lastName: customer?.lastName || "Final",
+		skipValidation: true,
+	};
+
+	const metadata: MetadataInput[] = [
+		{ key: "origem", value: "pdv" },
+		{ key: "forma_pagamento", value: payment.method.codigo },
+		{ key: "forma_pagamento_tipo", value: payment.method.tipo },
+		{ key: "forma_pagamento_nome", value: label },
+	];
+	if (input.sellerEmail) metadata.push({ key: "vendedor", value: input.sellerEmail });
+	if (input.cashback > 0) metadata.push({ key: "cashback_resgate", value: input.cashback.toFixed(2) });
+	if (payment.method.tipo === "credito") {
+		metadata.push({ key: "parcelas", value: String(payment.installments) });
+	}
+	if (isCash && cashReceived != null) {
+		metadata.push(
+			{ key: "valor_recebido", value: cashReceived.toFixed(2) },
+			{ key: "troco", value: round2(cashReceived - expectedTotal).toFixed(2) },
+		);
+	}
+
+	onStep?.("Criando pedido…");
+	const created = await mutate(client, PosDraftOrderCreateDocument, {
+		input: {
+			channelId: input.channelId,
+			user: customer?.id,
+			lines: input.lines.map((line) => ({ variantId: line.variantId, quantity: line.quantity })),
+			billingAddress: address,
+			shippingAddress: address,
+			metadata,
+		},
+	});
+	assertNoErrors(created.draftOrderCreate?.errors, "Não foi possível criar o pedido");
+	const draft = created.draftOrderCreate?.order;
+	if (!draft) throw new Error("Não foi possível criar o pedido.");
+
+	let completed;
+	try {
+		if (draft.isShippingRequired) {
+			const methods = (draft.shippingMethods ?? []).filter((m) => m.active);
+			const pickup =
+				methods.find((m) => m.name === PICKUP_METHOD_NAME) ?? methods.find((m) => m.price.amount === 0);
+			if (!pickup) {
+				throw new Error(
+					`Nenhum método de entrega "${PICKUP_METHOD_NAME}" disponível neste caixa. Rode o migrate do backend.`,
+				);
+			}
+			const updated = await mutate(client, PosDraftOrderUpdateDocument, {
+				id: draft.id,
+				input: { shippingMethod: pickup.id },
+			});
+			assertNoErrors(updated.draftOrderUpdate?.errors, "Erro ao definir a retirada na loja");
+		}
+
+		// O Saleor aceita um único desconto manual por pedido: desconto do caixa
+		// e cashback vão juntos; o backend debita o cashback ao finalizar.
+		const totalDiscount = round2(input.discount + input.cashback);
+		if (totalDiscount > 0) {
+			onStep?.("Aplicando desconto…");
+			const reason = [
+				input.discount > 0 && `Desconto no caixa: R$ ${input.discount.toFixed(2)}`,
+				input.cashback > 0 && `Cashback: R$ ${input.cashback.toFixed(2)}`,
+			]
+				.filter(Boolean)
+				.join(" + ");
+			const discounted = await mutate(client, PosOrderDiscountAddDocument, {
+				orderId: draft.id,
+				input: { valueType: DiscountValueTypeEnum.Fixed, value: totalDiscount, reason },
+			});
+			assertNoErrors(discounted.orderDiscountAdd?.errors, "Erro ao aplicar o desconto");
+		}
+
+		onStep?.("Finalizando pedido…");
+		const result = await mutate(client, PosDraftOrderCompleteDocument, { id: draft.id });
+		assertNoErrors(result.draftOrderComplete?.errors, "Não foi possível finalizar a venda");
+		completed = result.draftOrderComplete?.order;
+		if (!completed) throw new Error("Não foi possível finalizar a venda.");
+	} catch (error) {
+		// Não deixa pedido rascunho órfão para trás.
+		await mutate(client, PosDraftOrderDeleteDocument, { id: draft.id }).catch(() => undefined);
+		throw error;
+	}
+
+	const total = completed.total.gross.amount;
+	const warnings: string[] = [];
+
+	onStep?.("Registrando pagamento…");
+	try {
+		const paid = await mutate(client, PosOrderMarkAsPaidDocument, {
+			id: completed.id,
+			transactionReference: `PDV - ${label}`,
+		});
+		assertNoErrors(paid.orderMarkAsPaid?.errors, "Pagamento não registrado");
+	} catch (error) {
+		warnings.push(
+			`Venda #${completed.number} criada, mas o pagamento não foi registrado: ${
+				(error as Error).message
+			}. Marque como pago no Dashboard.`,
+		);
+	}
+
+	// Loja física: o cliente leva o produto na hora, então já dá baixa no estoque.
+	onStep?.("Baixando estoque…");
+	const fulfillLines = completed.lines
+		.filter((line) => line.quantityToFulfill > 0)
+		.map((line) => ({
+			orderLineId: line.id,
+			stocks: (line.allocations ?? [])
+				.filter((a) => a.quantity > 0)
+				.map((a) => ({ warehouse: a.warehouse.id, quantity: a.quantity })),
+		}))
+		.filter((line) => line.stocks.length > 0);
+	if (fulfillLines.length > 0) {
+		try {
+			const fulfilled = await mutate(client, PosOrderFulfillDocument, {
+				order: completed.id,
+				input: { lines: fulfillLines, notifyCustomer: false },
+			});
+			assertNoErrors(fulfilled.orderFulfill?.errors, "Baixa de estoque não realizada");
+		} catch (error) {
+			warnings.push(`${(error as Error).message}. Faça o atendimento do pedido no Dashboard.`);
+		}
+	}
+
+	return {
+		number: completed.number,
+		total,
+		change: isCash && cashReceived != null ? round2(cashReceived - total) : null,
+		warnings,
+	};
+}

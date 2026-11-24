@@ -9,6 +9,12 @@ if (process.env.GITHUB_ACTION === "generate-schema-from-file") {
 	schemaUrl = "schema.graphql";
 }
 
+// Build sem API no ar (Docker/CI): usa o schema exportado do backend.
+// Atualize com: docker compose exec api python manage.py get_graphql_schema > schema.graphql
+if (process.env.SALEOR_SCHEMA_FILE) {
+	schemaUrl = process.env.SALEOR_SCHEMA_FILE;
+}
+
 if (!schemaUrl) {
 	console.error(
 		"Before GraphQL types can be generated, you need to set NEXT_PUBLIC_SALEOR_API_URL environment variable.",
@@ -32,6 +38,7 @@ const config: CodegenConfig = {
 				scalars: {
 					Date: "string",
 					DateTime: "string",
+					Hour: "string",
 					Day: "number",
 					Decimal: "number",
 					GenericScalar: "unknown",
@@ -40,6 +47,7 @@ const config: CodegenConfig = {
 					Metadata: "Record<string, string>",
 					Minute: "number",
 					PositiveDecimal: "number",
+					PositiveInt: "number",
 					UUID: "string",
 					Upload: "unknown",
 					WeightScalar: "unknown",

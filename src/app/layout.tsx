@@ -1,26 +1,27 @@
 import { Inter } from "next/font/google";
 import "./globals.css";
 import { type ReactNode } from "react";
-import { type Metadata } from "next";
+import { type Metadata, type Viewport } from "next";
 import { AuthProvider } from "@/ui/components/AuthProvider";
-import { DraftModeNotification } from "@/ui/components/DraftModeNotification";
 
 const inter = Inter({ subsets: ["latin"] });
 
 export const metadata: Metadata = {
-	title: "Saleor Storefront example",
-	description: "Starter pack for building performant e-commerce experiences with Saleor.",
-	metadataBase: process.env.NEXT_PUBLIC_STOREFRONT_URL
-		? new URL(process.env.NEXT_PUBLIC_STOREFRONT_URL)
-		: undefined,
+	title: "Oriente PDV",
+	description: "Frente de caixa das lojas físicas Oriente.",
+	robots: { index: false, follow: false },
+};
+
+export const viewport: Viewport = {
+	themeColor: "#000000",
+	colorScheme: "dark",
 };
 
 export default function RootLayout(props: { children: ReactNode }) {
 	return (
-		<html lang="en" className="min-h-[100dvh]">
-			<body className={`${inter.className} min-h-[100dvh]`}>
+		<html lang="pt-BR" className="h-full bg-black">
+			<body className={`${inter.className} h-full bg-black text-neutral-100 antialiased`}>
 				<AuthProvider>{props.children}</AuthProvider>
-				<DraftModeNotification />
 			</body>
 		</html>
 	);
