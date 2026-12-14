@@ -3,8 +3,9 @@
 import { Banknote, CheckCircle2, CreditCard, Gift, Loader2, Printer, QrCode, Wallet } from "lucide-react";
 import { useEffect, useState } from "react";
 import { installmentOptions, type PaymentChoice, type PaymentMethod, type PaymentType } from "./config";
-import { formatMoney, parseMoney, round2 } from "./format";
+import { formatCpf, formatMoney, isValidCpf, onlyDigits, parseMoney, round2 } from "./format";
 import { inputClass, Modal } from "./Modal";
+import { NfcePanel } from "./NfcePanel";
 import { fetchPaymentMethods } from "./oriente";
 import { printReceipt } from "./printer";
 import { type Receipt } from "./receipt";
@@ -25,6 +26,7 @@ export function PaymentDialog({
 	total,
 	cashbackEarned,
 	cashbackDays,
+	customerCpf,
 	onConfirm,
 	onClose,
 	onNewSale,
@@ -32,6 +34,8 @@ export function PaymentDialog({
 	total: number;
 	cashbackEarned: number;
 	cashbackDays: number | null;
+	/** CPF do cliente identificado na venda (sugestão para a NFC-e). */
+	customerCpf: string;
 	onConfirm: (
 		payment: PaymentChoice,
 		cashReceived: number | null,
@@ -49,6 +53,11 @@ export function PaymentDialog({
 	const [error, setError] = useState<string | null>(null);
 	const [result, setResult] = useState<DoneSale | null>(null);
 	const [print, setPrint] = useState<PrintState>({ status: "idle" });
+	// NFC-e é opcional: o caixa marca quando o cliente quiser a nota.
+	const [wantNfce, setWantNfce] = useState(false);
+	const [nfceCpf, setNfceCpf] = useState(customerCpf ? formatCpf(customerCpf) : "");
+	const nfceDigits = onlyDigits(nfceCpf);
+	const nfceCpfOk = !wantNfce || nfceDigits.length === 0 || isValidCpf(nfceDigits);
 
 	const runPrint = async (receipt: Receipt, auto: boolean) => {
 		setPrint({ status: "printing" });
@@ -63,8 +72,9 @@ export function PaymentDialog({
 	};
 
 	// Impressão automática ao concluir (no app Windows, se habilitada nele).
+	// Com NFC-e pedida, o que sai sozinho é o DANFE (NfcePanel), não o comprovante.
 	useEffect(() => {
-		if (result) void runPrint(result.receipt, true);
+		if (result && !wantNfce) void runPrint(result.receipt, true);
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [result]);
 
@@ -91,7 +101,7 @@ export function PaymentDialog({
 	};
 
 	const confirm = async () => {
-		if (!method || !cashOk) return;
+		if (!method || !cashOk || !nfceCpfOk) return;
 		setError(null);
 		setStep("Enviando…");
 		try {
@@ -146,6 +156,11 @@ export function PaymentDialog({
 							{w}
 						</p>
 					))}
+					<NfcePanel
+						orderId={result.orderId}
+						initialCpf={wantNfce ? nfceDigits : customerCpf}
+						autoEmit={wantNfce}
+					/>
 					<button
 						onClick={() => void runPrint(result.receipt, false)}
 						disabled={print.status === "printing"}
@@ -269,6 +284,33 @@ export function PaymentDialog({
 					</div>
 				)}
 
+				<div className="space-y-2 rounded-xl border border-neutral-800 p-3">
+					<label className="flex cursor-pointer items-center gap-3">
+						<input
+							type="checkbox"
+							checked={wantNfce}
+							disabled={busy}
+							onChange={(e) => setWantNfce(e.target.checked)}
+							className="h-5 w-5 rounded border-neutral-600 bg-black text-emerald-500"
+						/>
+						<span className="font-medium">Emitir NFC-e</span>
+					</label>
+					{wantNfce && (
+						<label className="block">
+							<span className="mb-1 block text-sm text-neutral-400">CPF na nota (opcional)</span>
+							<input
+								inputMode="numeric"
+								value={nfceCpf}
+								disabled={busy}
+								onChange={(e) => setNfceCpf(formatCpf(e.target.value))}
+								placeholder="000.000.000-00"
+								className={inputClass}
+							/>
+							{!nfceCpfOk && <span className="mt-1 block text-sm text-red-400">CPF inválido.</span>}
+						</label>
+					)}
+				</div>
+
 				{error && (
 					<p className="whitespace-pre-line rounded-xl bg-red-950 p-3 text-sm text-red-300" role="alert">
 						{error}
@@ -277,7 +319,7 @@ export function PaymentDialog({
 
 				<button
 					onClick={confirm}
-					disabled={!method || !cashOk || busy}
+					disabled={!method || !cashOk || !nfceCpfOk || busy}
 					className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-4 text-lg font-bold text-black hover:bg-emerald-400 disabled:bg-neutral-800 disabled:text-neutral-500"
 				>
 					{busy && <Loader2 className="h-5 w-5 animate-spin" />}

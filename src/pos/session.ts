@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useClient } from "urql";
 import { query } from "./api";
-import { ECOMMERCE_CHANNEL, REQUIRED_PERMISSIONS } from "./config";
+import { ATACADO_CHANNEL, ECOMMERCE_CHANNEL, REQUIRED_PERMISSIONS } from "./config";
 import { PosMeDocument, type PosMeQuery } from "@/gql/graphql";
 
 export type Operator = NonNullable<PosMeQuery["me"]>;
@@ -16,8 +16,11 @@ export type Session =
 	| { status: "forbidden"; operator: Operator; message: string }
 	| { status: "ready"; operator: Operator; channels: PosChannel[] };
 
-/** Usuário logado + checagem de acesso ao caixa. */
-export function usePosSession(): Session & { reload: () => void } {
+/**
+ * Usuário logado + checagem de acesso ao caixa. `mode` "atacado" libera só o
+ * canal Atacado; "varejo" (padrão) as lojas, sem o atacado.
+ */
+export function usePosSession(mode: "varejo" | "atacado" = "varejo"): Session & { reload: () => void } {
 	const client = useClient();
 	const [session, setSession] = useState<Session>({ status: "loading" });
 	const [nonce, setNonce] = useState(0);
@@ -40,13 +43,22 @@ export function usePosSession(): Session & { reload: () => void } {
 					});
 				}
 				const active = (me.accessibleChannels ?? []).filter((c) => c.isActive);
-				const stores = active.filter((c) => c.slug !== ECOMMERCE_CHANNEL);
-				const channels = stores.length > 0 ? stores : active;
+				let channels: PosChannel[];
+				if (mode === "atacado") {
+					channels = active.filter((c) => c.slug === ATACADO_CHANNEL);
+				} else {
+					const retail = active.filter((c) => c.slug !== ATACADO_CHANNEL);
+					const stores = retail.filter((c) => c.slug !== ECOMMERCE_CHANNEL);
+					channels = stores.length > 0 ? stores : retail;
+				}
 				if (channels.length === 0) {
 					return setSession({
 						status: "forbidden",
 						operator: me,
-						message: "Nenhuma loja liberada para este usuário.",
+						message:
+							mode === "atacado"
+								? "Este usuário não tem acesso ao canal Atacado. Peça a um administrador para liberar o canal no grupo de permissões."
+								: "Nenhuma loja liberada para este usuário.",
 					});
 				}
 				setSession({ status: "ready", operator: me, channels });
@@ -57,7 +69,7 @@ export function usePosSession(): Session & { reload: () => void } {
 		return () => {
 			cancelled = true;
 		};
-	}, [client, nonce]);
+	}, [client, nonce, mode]);
 
 	return { ...session, reload };
 }

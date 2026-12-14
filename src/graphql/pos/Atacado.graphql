@@ -1,0 +1,31 @@
+# PDV de atacado (atacado.orientestore.com.br): lista de produtos com categoria
+# e foto grande. Variantes, pedido e pagamento usam as operações do Pos.graphql.
+
+fragment AtacadoProduct on Product {
+	id
+	name
+	category {
+		name
+	}
+	thumbnail(size: 512) {
+		url
+		alt
+	}
+	variants {
+		...PosVariant
+	}
+}
+
+query AtacadoProductSearch($search: String, $channel: String!, $after: String) {
+	products(first: 30, channel: $channel, search: $search, after: $after) {
+		edges {
+			node {
+				...AtacadoProduct
+			}
+		}
+		pageInfo {
+			hasNextPage
+			endCursor
+		}
+	}
+}

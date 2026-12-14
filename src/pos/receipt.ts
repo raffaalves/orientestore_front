@@ -20,9 +20,20 @@ export type Receipt = {
 	operator: string;
 	seller: string | null;
 	customer: { name: string; cpf: string | null } | null;
-	lines: { name: string; sku: string | null; quantity: number; unitPrice: number; total: number }[];
+	lines: {
+		name: string;
+		sku: string | null;
+		quantity: number;
+		unitPrice: number;
+		listPrice: number | null;
+		total: number;
+	}[];
+	/** Economia das promoções do canal (já incluída nos valores dos itens). */
+	promoSavings: number;
 	subtotal: number;
 	discount: number;
+	/** Quem autorizou o desconto manual (senha PDV). */
+	discountApprovedBy: string | null;
 	cashback: number;
 	total: number;
 	payment: { label: string; installments: number; installmentValue: number | null };
@@ -39,6 +50,7 @@ export function buildReceipt(args: {
 	result: SaleResult;
 	lines: CartLine[];
 	discount: number;
+	discountApprovedBy?: string | null;
 	cashback: number;
 	payment: PaymentChoice;
 	cashReceived: number | null;
@@ -53,8 +65,12 @@ export function buildReceipt(args: {
 		sku: l.sku,
 		quantity: l.quantity,
 		unitPrice: l.unitPrice,
+		listPrice: l.listPrice ?? null,
 		total: round2(l.unitPrice * l.quantity),
 	}));
+	const promoSavings = round2(
+		lines.reduce((sum, l) => sum + (l.listPrice != null ? (l.listPrice - l.unitPrice) * l.quantity : 0), 0),
+	);
 	const installments = args.payment.method.tipo === "credito" ? args.payment.installments : 1;
 	return {
 		store: { name: args.storeName, address: args.storeAddress },
@@ -66,8 +82,10 @@ export function buildReceipt(args: {
 			? { name: args.customer.name, cpf: args.customer.cpf ? formatCpf(args.customer.cpf) : null }
 			: null,
 		lines,
+		promoSavings,
 		subtotal: round2(lines.reduce((sum, l) => sum + l.total, 0)),
 		discount: args.discount,
+		discountApprovedBy: args.discountApprovedBy ?? null,
 		cashback: args.cashback,
 		total: args.result.total,
 		payment: {
@@ -100,8 +118,12 @@ export function receiptHtml(r: Receipt, paperWidthMm: 58 | 80 = 80): string {
 		.map(
 			(l) =>
 				`<tr><td class="name">${esc(l.name)}${
-					l.quantity > 1 || l.sku
-						? `<div class="muted">${[l.sku && esc(l.sku), l.quantity > 1 && `${brl(l.unitPrice)} cada`]
+					l.quantity > 1 || l.sku || l.listPrice != null
+						? `<div class="muted">${[
+								l.sku && esc(l.sku),
+								l.quantity > 1 && `${brl(l.unitPrice)} cada`,
+								l.listPrice != null && `promoção (de ${brl(l.listPrice)})`,
+						  ]
 								.filter(Boolean)
 								.join(" · ")}</div>`
 						: ""
@@ -160,7 +182,15 @@ export function receiptHtml(r: Receipt, paperWidthMm: 58 | 80 = 80): string {
 	</table>
 	<hr>
 	${row(`Valor total (${itemCount} ${itemCount === 1 ? "item" : "itens"})`, brl(r.subtotal))}
-	${r.discount > 0 ? row("Desconto", `- ${brl(r.discount)}`) : ""}
+	${r.promoSavings > 0 ? row("Economia com promoções", brl(r.promoSavings)) : ""}
+		${
+			r.discount > 0
+				? row(
+						r.discountApprovedBy ? `Desconto (aut. ${r.discountApprovedBy})` : "Desconto",
+						`- ${brl(r.discount)}`,
+				  )
+				: ""
+		}
 	${r.cashback > 0 ? row("Cashback usado", `- ${brl(r.cashback)}`) : ""}
 	${totalDiscount === 0 ? row("Desconto", brl(0)) : ""}
 	${row("Valor com desconto", brl(r.total))}

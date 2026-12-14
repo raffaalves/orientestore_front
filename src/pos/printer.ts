@@ -13,10 +13,12 @@ import { receiptHtml, type Receipt } from "./receipt";
 export type DesktopBridge = {
 	version: string;
 	/** auto = impressão automática ao fim da venda (o app decide pela configuração). */
+	/** kind "danfe": DANFE NFC-e pronto em HTML (sem `receipt`); o app imprime pelo driver. */
 	printReceipt: (job: {
-		receipt: Receipt;
+		receipt: Receipt | null;
 		html: string;
 		auto: boolean;
+		kind?: "comprovante" | "danfe";
 	}) => Promise<{ ok: boolean; error?: string; skipped?: boolean }>;
 	getPrinterInfo: () => Promise<{
 		configured: boolean;
@@ -47,6 +49,16 @@ export async function printReceipt(
 		return bridge.printReceipt({ receipt, html, auto });
 	}
 	return printInBrowser(receiptHtml(receipt));
+}
+
+/** DANFE NFC-e (HTML da Focus NFe). */
+export async function printDanfe(
+	html: string,
+	auto = false,
+): Promise<{ ok: boolean; error?: string; skipped?: boolean }> {
+	const bridge = desktop();
+	if (bridge) return bridge.printReceipt({ receipt: null, html, auto, kind: "danfe" });
+	return printInBrowser(html);
 }
 
 function printInBrowser(html: string): Promise<{ ok: boolean; error?: string }> {

@@ -20,6 +20,61 @@ async function get<T>(path: string): Promise<T> {
 	return body;
 }
 
+/** POST com o token do operador (mesma autenticação do get). */
+async function post<T>(path: string, body: unknown): Promise<T> {
+	let response: Response;
+	try {
+		response = await saleorAuthClient.fetchWithAuth(
+			`/oriente-api/${path}`,
+			{
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify(body),
+				cache: "no-store",
+			},
+			{ allowPassingTokenToThirdPartyDomains: true },
+		);
+	} catch {
+		throw new Error("Sem conexão com o servidor.");
+	}
+	const data = (await response.json().catch(() => ({}))) as T & { erro?: string };
+	if (!response.ok) throw new Error(data.erro || `Erro ${response.status}`);
+	return data;
+}
+
+export type Authorizer = { email: string; nome: string };
+
+/**
+ * Senha PDV de gerente/administrador para desconto manual na finalização.
+ * O backend identifica quem autorizou pela senha (oriente/pos.py).
+ */
+export const authorizeDiscount = (channelSlug: string, pin: string, value: number) =>
+	post<{ autorizador: Authorizer }>("pdv/autorizar-desconto", {
+		canal: channelSlug,
+		senha: pin,
+		valor: value.toFixed(2),
+	}).then((d) => d.autorizador);
+
+export type Nfce = {
+	status: "autorizado";
+	numero: string;
+	serie: string;
+	chave: string;
+	cpf: string | null;
+	qrcode_url: string | null;
+	url_consulta: string | null;
+	/** Ambiente de testes da SEFAZ: nota sem valor fiscal. */
+	homologacao: boolean;
+	/** DANFE NFC-e (HTML da Focus NFe) para impressão; vazio se não baixou. */
+	danfe_html: string;
+};
+
+/**
+ * Emite a NFC-e de um pedido já finalizado (oriente/nfce.py). Se o pedido já
+ * tem nota autorizada, devolve a mesma (reimpressão). `cpf` vazio = sem CPF.
+ */
+export const emitNfce = (orderId: string, cpf: string) => post<Nfce>("pdv/nfce", { pedido: orderId, cpf });
+
 export type Seller = { email: string; nome: string };
 
 export const fetchSellers = (channelSlug: string) =>
@@ -56,3 +111,11 @@ export const findSkuByBarcode = (code: string) =>
 	get<{ sku: string }>(`pdv/codigo-barras?codigo=${encodeURIComponent(code)}`)
 		.then((d) => d.sku)
 		.catch(() => null);
+
+/** Atacado: lista no canal Atacado os produtos novos dos outros canais (oriente/atacado.py). */
+export const syncWholesaleProducts = () =>
+	post<{ produtos: number; variantes: number }>("atacado/sincronizar", {});
+
+/** Atacado: grava o frete combinado (R$) no pedido rascunho (oriente/pos.py). */
+export const setWholesaleShipping = (draftOrderId: string, value: number) =>
+	post<{ frete: string }>("atacado/frete", { pedido: draftOrderId, valor: value.toFixed(2) });

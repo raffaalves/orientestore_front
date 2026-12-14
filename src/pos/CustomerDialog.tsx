@@ -4,7 +4,16 @@ import { Loader2, Search, UserPlus } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { useClient } from "urql";
 import { assertNoErrors, mutate, query } from "./api";
-import { formatCpf, isValidCpf, onlyDigits } from "./format";
+import {
+	formatCnpj,
+	formatCpf,
+	formatCpfCnpj,
+	isValidCnpj,
+	isValidCpf,
+	onlyDigits,
+	formatPhone,
+	isValidPhone,
+} from "./format";
 import { inputClass, Modal } from "./Modal";
 import {
 	PosCustomerCreateDocument,
@@ -13,6 +22,18 @@ import {
 } from "@/gql/graphql";
 
 export const customerCpf = (c: PosCustomerFragment) => c.metadata.find((m) => m.key === "cpf")?.value ?? "";
+/** CNPJ do cliente pessoa jurídica (metadado "cnpj", só dígitos). */
+export const customerCnpj = (c: PosCustomerFragment) => c.metadata.find((m) => m.key === "cnpj")?.value ?? "";
+/** Documento para exibir: CNPJ formatado, senão CPF formatado, senão "". */
+export const customerDocument = (c: PosCustomerFragment) =>
+	customerCnpj(c)
+		? `CNPJ ${formatCnpj(customerCnpj(c))}`
+		: customerCpf(c)
+		? `CPF ${formatCpf(customerCpf(c))}`
+		: "";
+/** Telefone do cliente (metadado "telefone", só dígitos). */
+export const customerPhone = (c: PosCustomerFragment) =>
+	c.metadata.find((m) => m.key === "telefone")?.value ?? "";
 
 export const customerName = (c: PosCustomerFragment) =>
 	[c.firstName, c.lastName].filter(Boolean).join(" ") || c.email;
@@ -23,9 +44,12 @@ const looksLikeCpf = (term: string) => /^[\d.\-\s]+$/.test(term) && onlyDigits(t
 export function CustomerDialog({
 	onSelect,
 	onClose,
+	allowCnpj = false,
 }: {
 	onSelect: (customer: PosCustomerFragment) => void;
 	onClose: () => void;
+	/** Atacado: busca e cadastro também por CNPJ. */
+	allowCnpj?: boolean;
 }) {
 	const [mode, setMode] = useState<"search" | "create">("search");
 
@@ -50,9 +74,9 @@ export function CustomerDialog({
 				))}
 			</div>
 			{mode === "search" ? (
-				<CustomerSearch onSelect={onSelect} onCreate={() => setMode("create")} />
+				<CustomerSearch onSelect={onSelect} onCreate={() => setMode("create")} allowCnpj={allowCnpj} />
 			) : (
-				<CustomerCreate onCreated={onSelect} />
+				<CustomerCreate onCreated={onSelect} allowCnpj={allowCnpj} />
 			)}
 		</Modal>
 	);
@@ -61,9 +85,11 @@ export function CustomerDialog({
 function CustomerSearch({
 	onSelect,
 	onCreate,
+	allowCnpj,
 }: {
 	onSelect: (c: PosCustomerFragment) => void;
 	onCreate: () => void;
+	allowCnpj: boolean;
 }) {
 	const client = useClient();
 	const [term, setTerm] = useState("");
@@ -83,10 +109,10 @@ function CustomerSearch({
 			try {
 				const digits = onlyDigits(value);
 				let found: PosCustomerFragment[] = [];
-				if (looksLikeCpf(value) && digits.length === 11) {
-					// CPF completo: busca exata no metadado "cpf".
+				if (looksLikeCpf(value) && (digits.length === 11 || (allowCnpj && digits.length === 14))) {
+					// CPF/CNPJ completo: busca exata no metadado "cpf" ou "cnpj".
 					const data = await query(client, PosCustomerSearchDocument, {
-						metadata: [{ key: "cpf", value: digits }],
+						metadata: [{ key: digits.length === 14 ? "cnpj" : "cpf", value: digits }],
 					});
 					found = data.customers?.edges.map((e) => e.node) ?? [];
 				} else if (!looksLikeCpf(value)) {
@@ -107,9 +133,11 @@ function CustomerSearch({
 			cancelled = true;
 			clearTimeout(timer);
 		};
-	}, [term, client]);
+	}, [term, client, allowCnpj]);
 
-	const partialCpf = looksLikeCpf(term) && onlyDigits(term).length < 11;
+	const typedDigits = onlyDigits(term).length;
+	const partialCpf =
+		looksLikeCpf(term) && (allowCnpj ? typedDigits !== 11 && typedDigits !== 14 : typedDigits < 11);
 
 	return (
 		<div className="space-y-4">
@@ -118,8 +146,16 @@ function CustomerSearch({
 				<input
 					autoFocus
 					value={term}
-					onChange={(e) => setTerm(looksLikeCpf(e.target.value) ? formatCpf(e.target.value) : e.target.value)}
-					placeholder="Nome ou CPF"
+					onChange={(e) =>
+						setTerm(
+							looksLikeCpf(e.target.value)
+								? allowCnpj
+									? formatCpfCnpj(e.target.value)
+									: formatCpf(e.target.value)
+								: e.target.value,
+						)
+					}
+					placeholder={allowCnpj ? "Nome, CPF ou CNPJ" : "Nome ou CPF"}
 					className={`${inputClass} pl-12`}
 				/>
 				{loading && (
@@ -127,7 +163,11 @@ function CustomerSearch({
 				)}
 			</div>
 			{error && <p className="text-sm text-red-400">{error}</p>}
-			{partialCpf && <p className="text-sm text-neutral-500">Digite os 11 dígitos do CPF.</p>}
+			{partialCpf && (
+				<p className="text-sm text-neutral-500">
+					{allowCnpj ? "Digite os 11 dígitos do CPF ou os 14 do CNPJ." : "Digite os 11 dígitos do CPF."}
+				</p>
+			)}
 			{results && results.length === 0 && !partialCpf && (
 				<div className="rounded-xl border border-dashed border-neutral-800 p-6 text-center text-neutral-400">
 					<p className="mb-3">Nenhum cliente encontrado.</p>
@@ -149,10 +189,23 @@ function CustomerSearch({
 							>
 								<span className="min-w-0">
 									<span className="block truncate font-medium">{customerName(c)}</span>
-									<span className="block truncate text-xs text-neutral-500">{c.email}</span>
+									<span className="block truncate text-xs text-neutral-500">
+										{[
+											c.email.endsWith("@sem-email.oriente.local") ? "" : c.email,
+											customerPhone(c) && formatPhone(customerPhone(c)),
+										]
+											.filter(Boolean)
+											.join(" · ") || "—"}
+									</span>
 								</span>
 								<span className="shrink-0 font-mono text-sm text-neutral-300">
-									{customerCpf(c) ? formatCpf(customerCpf(c)) : "sem CPF"}
+									{customerCnpj(c)
+										? formatCnpj(customerCnpj(c))
+										: customerCpf(c)
+										? formatCpf(customerCpf(c))
+										: allowCnpj
+										? "sem CPF/CNPJ"
+										: "sem CPF"}
 								</span>
 							</button>
 						</li>
@@ -163,22 +216,47 @@ function CustomerSearch({
 	);
 }
 
-function CustomerCreate({ onCreated }: { onCreated: (c: PosCustomerFragment) => void }) {
+function CustomerCreate({
+	onCreated,
+	allowCnpj,
+}: {
+	onCreated: (c: PosCustomerFragment) => void;
+	allowCnpj: boolean;
+}) {
 	const client = useClient();
-	const [form, setForm] = useState({ firstName: "", lastName: "", cpf: "", email: "" });
+	const [form, setForm] = useState({ firstName: "", lastName: "", cpf: "", phone: "", email: "" });
 	const [error, setError] = useState<string | null>(null);
 	const [saving, setSaving] = useState(false);
 	const set = (key: keyof typeof form) => (e: { target: { value: string } }) =>
-		setForm((f) => ({ ...f, [key]: key === "cpf" ? formatCpf(e.target.value) : e.target.value }));
+		setForm((f) => ({
+			...f,
+			[key]:
+				key === "cpf"
+					? allowCnpj
+						? formatCpfCnpj(e.target.value)
+						: formatCpf(e.target.value)
+					: key === "phone"
+					? formatPhone(e.target.value)
+					: e.target.value,
+		}));
 
 	const onSubmit = async (event: FormEvent) => {
 		event.preventDefault();
 		setError(null);
-		const cpf = onlyDigits(form.cpf);
+		const doc = onlyDigits(form.cpf);
+		const isCnpj = allowCnpj && doc.length > 11;
+		const cpf = isCnpj ? "" : doc;
+		const cnpj = isCnpj ? doc : "";
 		const email = form.email.trim().toLowerCase();
-		if (!form.firstName.trim()) return setError("Informe o nome.");
-		if (cpf && !isValidCpf(cpf)) return setError("CPF inválido.");
-		if (!cpf && !email) return setError("Informe o CPF ou o e-mail do cliente.");
+		if (!form.firstName.trim()) return setError(isCnpj ? "Informe a razão social." : "Informe o nome.");
+		if (cnpj && !isValidCnpj(cnpj)) return setError("CNPJ inválido.");
+		if (cpf && !isValidCpf(cpf)) return setError(allowCnpj ? "CPF ou CNPJ inválido." : "CPF inválido.");
+		if (!doc && !email)
+			return setError(
+				allowCnpj ? "Informe o CPF/CNPJ ou o e-mail do cliente." : "Informe o CPF ou o e-mail do cliente.",
+			);
+		if (!isValidPhone(form.phone)) return setError("Telefone inválido. Use DDD + número: (41) 99999-9999.");
+		const phone = onlyDigits(form.phone);
 
 		setSaving(true);
 		try {
@@ -187,9 +265,13 @@ function CustomerCreate({ onCreated }: { onCreated: (c: PosCustomerFragment) => 
 					firstName: form.firstName.trim(),
 					lastName: form.lastName.trim(),
 					// O Saleor exige e-mail; sem e-mail, usa um endereço interno baseado no CPF.
-					email: email || `${cpf}@sem-email.oriente.local`,
+					email: email || `${doc}@sem-email.oriente.local`,
 					isActive: true,
-					metadata: cpf ? [{ key: "cpf", value: cpf }] : [],
+					metadata: [
+						...(cpf ? [{ key: "cpf", value: cpf }] : []),
+						...(cnpj ? [{ key: "cnpj", value: cnpj }] : []),
+						...(phone ? [{ key: "telefone", value: phone }] : []),
+					],
 				},
 			});
 			assertNoErrors(data.customerCreate?.errors, "Não foi possível cadastrar");
@@ -207,7 +289,9 @@ function CustomerCreate({ onCreated }: { onCreated: (c: PosCustomerFragment) => 
 		<form onSubmit={onSubmit} className="space-y-4">
 			<div className="grid gap-4 sm:grid-cols-2">
 				<label className="block">
-					<span className="mb-1 block text-sm text-neutral-400">Nome *</span>
+					<span className="mb-1 block text-sm text-neutral-400">
+						{allowCnpj ? "Nome ou razão social *" : "Nome *"}
+					</span>
 					<input autoFocus value={form.firstName} onChange={set("firstName")} className={inputClass} />
 				</label>
 				<label className="block">
@@ -215,12 +299,23 @@ function CustomerCreate({ onCreated }: { onCreated: (c: PosCustomerFragment) => 
 					<input value={form.lastName} onChange={set("lastName")} className={inputClass} />
 				</label>
 				<label className="block">
-					<span className="mb-1 block text-sm text-neutral-400">CPF</span>
+					<span className="mb-1 block text-sm text-neutral-400">{allowCnpj ? "CPF ou CNPJ" : "CPF"}</span>
 					<input
 						inputMode="numeric"
 						value={form.cpf}
 						onChange={set("cpf")}
-						placeholder="000.000.000-00"
+						placeholder={allowCnpj ? "CPF ou 00.000.000/0000-00" : "000.000.000-00"}
+						className={`${inputClass} font-mono`}
+					/>
+				</label>
+				<label className="block">
+					<span className="mb-1 block text-sm text-neutral-400">Telefone</span>
+					<input
+						type="tel"
+						inputMode="numeric"
+						value={form.phone}
+						onChange={set("phone")}
+						placeholder="(41) 99999-9999"
 						className={`${inputClass} font-mono`}
 					/>
 				</label>
@@ -229,7 +324,11 @@ function CustomerCreate({ onCreated }: { onCreated: (c: PosCustomerFragment) => 
 					<input type="email" value={form.email} onChange={set("email")} className={inputClass} />
 				</label>
 			</div>
-			<p className="text-xs text-neutral-500">Informe ao menos o CPF ou o e-mail.</p>
+			<p className="text-xs text-neutral-500">
+				{allowCnpj
+					? "Informe ao menos o CPF/CNPJ ou o e-mail. Empresa: razão social no nome. Telefone é opcional."
+					: "Informe ao menos o CPF ou o e-mail. Telefone é opcional."}
+			</p>
 			{error && (
 				<p className="text-sm text-red-400" role="alert">
 					{error}

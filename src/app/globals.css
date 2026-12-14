@@ -5,3 +5,69 @@
 body {
 	overflow-x: hidden;
 }
+
+/*
+ * Atacado (fundo branco): reaproveita diálogos do PDV, que são escuros,
+ * trocando as cores dentro de .tema-claro (ver src/atacado/AtacadoScreen.tsx).
+ */
+.tema-claro .bg-black\/80 {
+	background-color: rgb(23 23 23 / 0.4);
+}
+.tema-claro .bg-neutral-950 {
+	background-color: #fff;
+	color: #171717;
+}
+.tema-claro .bg-black {
+	background-color: #f5f5f5;
+}
+.tema-claro input.bg-black {
+	background-color: #fff;
+}
+.tema-claro .bg-white {
+	background-color: #171717;
+}
+.tema-claro .text-black {
+	color: #fff;
+}
+.tema-claro .hover\:bg-neutral-200:hover {
+	background-color: #404040;
+}
+.tema-claro .hover\:bg-neutral-800:hover {
+	background-color: #f5f5f5;
+}
+.tema-claro .text-neutral-100 {
+	color: #171717;
+}
+.tema-claro .text-neutral-300 {
+	color: #404040;
+}
+.tema-claro .text-neutral-400 {
+	color: #525252;
+}
+.tema-claro .text-neutral-500 {
+	color: #737373;
+}
+.tema-claro .placeholder\:text-neutral-600::placeholder {
+	color: #a3a3a3;
+}
+.tema-claro .hover\:text-white:hover {
+	color: #171717;
+}
+.tema-claro .border-neutral-800 {
+	border-color: #e5e5e5;
+}
+.tema-claro .border-neutral-700 {
+	border-color: #d4d4d4;
+}
+.tema-claro .hover\:border-neutral-500:hover {
+	border-color: #171717;
+}
+.tema-claro .focus\:border-white:focus {
+	border-color: #171717;
+}
+.tema-claro .focus\:ring-white:focus {
+	--tw-ring-color: #171717;
+}
+.tema-claro .text-red-400 {
+	color: #dc2626;
+}

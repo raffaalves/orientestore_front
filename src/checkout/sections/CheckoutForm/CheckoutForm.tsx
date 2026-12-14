@@ -14,6 +14,7 @@ import { UserBillingAddressSection } from "@/checkout/sections/UserBillingAddres
 import { PaymentSection, PaymentSectionSkeleton } from "@/checkout/sections/PaymentSection";
 import { GuestBillingAddressSection } from "@/checkout/sections/GuestBillingAddressSection";
 import { useUser } from "@/checkout/hooks/useUser";
+import { NotaFiscalCpf } from "@/checkout/sections/NotaFiscalCpf/NotaFiscalCpf";
 
 export const CheckoutForm = () => {
 	const { user } = useUser();
@@ -42,6 +43,9 @@ export const CheckoutForm = () => {
 					<Suspense fallback={<DeliveryMethodsSkeleton />}>
 						<DeliveryMethods collapsed={showOnlyContact} />
 					</Suspense>
+					<CollapseSection collapse={showOnlyContact}>
+						<NotaFiscalCpf />
+					</CollapseSection>
 					<Suspense fallback={<PaymentSectionSkeleton />}>
 						<CollapseSection collapse={showOnlyContact}>
 							<PaymentSection>

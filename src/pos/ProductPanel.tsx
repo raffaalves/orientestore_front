@@ -5,6 +5,7 @@ import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { useClient } from "urql";
 import { query } from "./api";
 import { formatMoney } from "./format";
+import { variantPromo } from "./promo";
 import { Modal } from "./Modal";
 import { findSkuByBarcode } from "./oriente";
 import {
@@ -20,6 +21,14 @@ export type AddToCart = (product: PosProductFragment, variant: PosVariantFragmen
 const variantPrice = (v: PosVariantFragment) => v.pricing?.price?.gross.amount ?? null;
 const hasStock = (v: PosVariantFragment) => v.quantityAvailable == null || v.quantityAvailable > 0;
 const sellable = (v: PosVariantFragment) => variantPrice(v) != null;
+
+/** Maior desconto de promoção entre as variantes (para o selo do cartão). */
+function productPromo(product: PosProductFragment) {
+	const promos = (product.variants ?? []).map(variantPromo).filter((p): p is NonNullable<typeof p> => !!p);
+	if (promos.length === 0) return null;
+	const best = promos.reduce((a, b) => (b.percent > a.percent ? b : a));
+	return { percent: best.percent, listMin: Math.min(...promos.map((p) => p.listPrice)) };
+}
 
 function priceLabel(product: PosProductFragment) {
 	const prices = (product.variants ?? []).map(variantPrice).filter((p): p is number => p != null);
@@ -138,7 +147,7 @@ export function ProductPanel({ channel, onAdd }: { channel: string; onAdd: AddTo
 	}, [notice]);
 
 	return (
-		<section className="flex min-h-0 flex-1 flex-col gap-4">
+		<section className="flex min-h-0 flex-1 flex-col gap-3 xl:gap-4">
 			<div className="relative">
 				<Search className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-neutral-500" />
 				<input
@@ -148,7 +157,7 @@ export function ProductPanel({ channel, onAdd }: { channel: string; onAdd: AddTo
 					onChange={(e) => setTerm(e.target.value)}
 					onKeyDown={onKeyDown}
 					placeholder="Buscar por nome, SKU ou código de barras…"
-					className="w-full rounded-2xl border-neutral-800 bg-neutral-950 py-4 pl-12 pr-12 text-lg text-neutral-100 placeholder:text-neutral-600 focus:border-white focus:ring-white"
+					className="w-full rounded-2xl border-neutral-800 bg-neutral-950 py-2.5 pl-12 pr-12 text-base text-neutral-100 placeholder:text-neutral-600 focus:border-white focus:ring-white xl:py-4 xl:text-lg"
 				/>
 				{loading ? (
 					<Loader2 className="absolute right-4 top-1/2 h-5 w-5 -translate-y-1/2 animate-spin text-neutral-500" />
@@ -181,10 +190,11 @@ export function ProductPanel({ channel, onAdd }: { channel: string; onAdd: AddTo
 						<p>{term ? "Nenhum produto encontrado." : "Nenhum produto disponível nesta loja."}</p>
 					</div>
 				) : (
-					<ul className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
+					<ul className="grid grid-cols-2 gap-2 md:grid-cols-3 lg:grid-cols-4 xl:gap-3 2xl:grid-cols-5">
 						{products.map((product) => {
 							const variants = (product.variants ?? []).filter(sellable);
 							const available = variants.some(hasStock);
+							const promo = productPromo(product);
 							return (
 								<li key={product.id}>
 									<button
@@ -192,7 +202,12 @@ export function ProductPanel({ channel, onAdd }: { channel: string; onAdd: AddTo
 										disabled={variants.length === 0}
 										className="group flex h-full w-full flex-col overflow-hidden rounded-2xl border border-neutral-800 bg-neutral-950 text-left transition hover:border-neutral-500 disabled:cursor-not-allowed disabled:opacity-40"
 									>
-										<div className="flex aspect-square w-full items-center justify-center bg-neutral-900">
+										<div className="relative flex aspect-[4/3] w-full items-center justify-center overflow-hidden bg-neutral-900 xl:aspect-square">
+											{promo && (
+												<span className="absolute left-2 top-2 z-10 rounded-md bg-lime-400 px-1.5 py-0.5 text-xs font-bold text-black">
+													-{promo.percent}%
+												</span>
+											)}
 											{product.thumbnail ? (
 												// eslint-disable-next-line @next/next/no-img-element
 												<img
@@ -204,10 +219,27 @@ export function ProductPanel({ channel, onAdd }: { channel: string; onAdd: AddTo
 												<Package className="h-10 w-10 text-neutral-700" />
 											)}
 										</div>
-										<div className="flex flex-1 flex-col gap-1 p-3">
-											<span className="line-clamp-2 text-sm font-medium leading-snug">{product.name}</span>
-											<span className="mt-auto text-base font-semibold">{priceLabel(product)}</span>
-											<span className={`text-xs ${available ? "text-neutral-500" : "text-amber-400"}`}>
+										<div className="flex flex-1 flex-col gap-0.5 p-2 xl:gap-1 xl:p-3">
+											<span className="line-clamp-2 text-xs font-medium leading-snug xl:text-sm">
+												{product.name}
+											</span>
+											<span className="mt-auto">
+												{promo && (
+													<span className="block text-xs text-neutral-500 line-through">
+														{formatMoney(promo.listMin)}
+													</span>
+												)}
+												<span
+													className={`text-sm font-semibold xl:text-base ${promo ? "text-lime-400" : ""}`}
+												>
+													{priceLabel(product)}
+												</span>
+											</span>
+											<span
+												className={`text-[11px] xl:text-xs ${
+													available ? "text-neutral-500" : "text-amber-400"
+												}`}
+											>
 												{available
 													? variants.length > 1
 														? `${variants.length} opções`
@@ -227,6 +259,7 @@ export function ProductPanel({ channel, onAdd }: { channel: string; onAdd: AddTo
 				<Modal title={picking.name} onClose={() => setPicking(null)}>
 					<ul className="space-y-2">
 						{(picking.variants ?? []).filter(sellable).map((variant) => {
+							const promo = variantPromo(variant);
 							const ok = hasStock(variant);
 							return (
 								<li key={variant.id}>
@@ -248,7 +281,16 @@ export function ProductPanel({ channel, onAdd }: { channel: string; onAdd: AddTo
 													: `${variant.quantityAvailable} em estoque`}
 											</span>
 										</span>
-										<span className="font-semibold">{formatMoney(variantPrice(variant) ?? 0)}</span>
+										<span className="text-right">
+											{promo && (
+												<span className="block text-xs text-neutral-500 line-through">
+													{formatMoney(promo.listPrice)}
+												</span>
+											)}
+											<span className={`font-semibold ${promo ? "text-lime-400" : ""}`}>
+												{formatMoney(variantPrice(variant) ?? 0)}
+											</span>
+										</span>
 									</button>
 								</li>
 							);

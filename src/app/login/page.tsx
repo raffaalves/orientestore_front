@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useState } from "react";
 import { BrandLogo } from "@/pos/Brand";
 import { usePosSession } from "@/pos/session";
+import { marcarLoginDoDia } from "@/ui/components/AuthProvider";
 
 export default function LoginPage() {
 	const router = useRouter();
@@ -30,6 +31,8 @@ export default function LoginPage() {
 			if (errors.length > 0) {
 				setError("E-mail ou senha inválidos.");
 				setPassword("");
+			} else {
+				marcarLoginDoDia();
 			}
 			// Sucesso: o AuthProvider recria o cliente e a sessão é recarregada.
 		} catch {

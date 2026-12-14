@@ -60,11 +60,18 @@ fragment PosVariant on ProductVariant {
 	name
 	sku
 	quantityAvailable
+	# price = preço com as promoções do canal; priceUndiscounted = preço de tabela.
 	pricing {
+		onSale
 		price {
 			gross {
 				amount
 				currency
+			}
+		}
+		priceUndiscounted {
+			gross {
+				amount
 			}
 		}
 	}

@@ -40,6 +40,9 @@ export const storeAddress = (channelSlug: string) => STORE_ADDRESSES[channelSlug
 /** Canal da loja virtual: não aparece como opção de caixa. */
 export const ECOMMERCE_CHANNEL = "default-channel";
 
+/** Canal de atacado: só no PDV de atacado (/atacado), nunca no caixa do varejo. */
+export const ATACADO_CHANNEL = "atacado";
+
 /** Nome do método de entrega criado para os PDVs (plataform/oriente/channels.py). */
 export const PICKUP_METHOD_NAME = "Retirada na loja";
 

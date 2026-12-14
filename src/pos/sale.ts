@@ -21,6 +21,8 @@ export type CartLine = {
 	variantName: string;
 	sku: string | null;
 	unitPrice: number;
+	/** Preço de tabela, quando o item está em promoção no canal (senão null). */
+	listPrice: number | null;
 	quantity: number;
 	/** null = sem controle de estoque informado pela API */
 	maxQuantity: number | null;
@@ -34,6 +36,8 @@ export type SaleInput = {
 	lines: CartLine[];
 	/** Desconto manual do caixa (R$). */
 	discount: number;
+	/** Quem autorizou o desconto manual com a senha PDV (gerente/administrador). */
+	discountApprovedBy?: { email: string; nome: string } | null;
 	/** Cashback do cliente usado nesta venda (R$), aplicado como desconto. */
 	cashback: number;
 	/** E-mail do vendedor que recebe a venda. */
@@ -45,6 +49,8 @@ export type SaleInput = {
 };
 
 export type SaleResult = {
+	/** ID (GraphQL) do pedido, para emitir a NFC-e. */
+	orderId: string;
 	number: string;
 	total: number;
 	change: number | null;
@@ -69,6 +75,12 @@ export async function finalizeSale(client: Client, input: SaleInput): Promise<Sa
 		{ key: "forma_pagamento_nome", value: label },
 	];
 	if (input.sellerEmail) metadata.push({ key: "vendedor", value: input.sellerEmail });
+	if (input.discount > 0 && input.discountApprovedBy) {
+		metadata.push(
+			{ key: "desconto_autorizado_por", value: input.discountApprovedBy.email },
+			{ key: "desconto_autorizado_por_nome", value: input.discountApprovedBy.nome },
+		);
+	}
 	if (input.cashback > 0) metadata.push({ key: "cashback_resgate", value: input.cashback.toFixed(2) });
 	if (payment.method.tipo === "credito") {
 		metadata.push({ key: "parcelas", value: String(payment.installments) });
@@ -119,7 +131,10 @@ export async function finalizeSale(client: Client, input: SaleInput): Promise<Sa
 		if (totalDiscount > 0) {
 			onStep?.("Aplicando desconto…");
 			const reason = [
-				input.discount > 0 && `Desconto no caixa: R$ ${input.discount.toFixed(2)}`,
+				input.discount > 0 &&
+					`Desconto no caixa: R$ ${input.discount.toFixed(2)}${
+						input.discountApprovedBy ? ` (autorizado por ${input.discountApprovedBy.nome})` : ""
+					}`,
 				input.cashback > 0 && `Cashback: R$ ${input.cashback.toFixed(2)}`,
 			]
 				.filter(Boolean)
@@ -184,6 +199,7 @@ export async function finalizeSale(client: Client, input: SaleInput): Promise<Sa
 	}
 
 	return {
+		orderId: completed.id,
 		number: completed.number,
 		total,
 		change: isCash && cashReceived != null ? round2(cashReceived - total) : null,

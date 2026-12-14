@@ -16,14 +16,23 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useClient } from "urql";
 import { BrandHorizontal } from "./Brand";
-import { CustomerDialog, customerCpf, customerName } from "./CustomerDialog";
-import { formatCpf, formatMoney, parseMoney, round2 } from "./format";
+import { CustomerDialog, customerCpf, customerName, customerPhone } from "./CustomerDialog";
+import { formatCpf, formatMoney, parseMoney, round2, formatPhone } from "./format";
 import { PaymentDialog } from "./PaymentDialog";
 import { ProductPanel, type AddToCart } from "./ProductPanel";
-import { cashbackPercent, fetchCashback, fetchSellers, type CashbackInfo, type Seller } from "./oriente";
+import {
+	cashbackPercent,
+	fetchCashback,
+	fetchSellers,
+	type Authorizer,
+	type CashbackInfo,
+	type Seller,
+} from "./oriente";
 import { storeAddress } from "./config";
 import { buildReceipt } from "./receipt";
 import { finalizeSale, type CartLine } from "./sale";
+import { variantPromo } from "./promo";
+import { PinDialog } from "./PinDialog";
 import { type Operator, type PosChannel } from "./session";
 import { type PosCustomerFragment } from "@/gql/graphql";
 
@@ -43,7 +52,9 @@ export function PosScreen({
 	const [cart, setCart] = useState<CartLine[]>([]);
 	const [customer, setCustomer] = useState<PosCustomerFragment | null>(null);
 	const [discountInput, setDiscountInput] = useState("");
-	const [dialog, setDialog] = useState<"customer" | "payment" | null>(null);
+	const [dialog, setDialog] = useState<"customer" | "payment" | "pin" | null>(null);
+	// Desconto manual autorizado com a senha PDV (vale para o valor autorizado).
+	const [discountApproval, setDiscountApproval] = useState<(Authorizer & { valor: number }) | null>(null);
 	const [cartNotice, setCartNotice] = useState<string | null>(null);
 	const [sellers, setSellers] = useState<Seller[] | null>(null);
 	const [sellersError, setSellersError] = useState<string | null>(null);
@@ -102,6 +113,7 @@ export function PosScreen({
 	const changeChannel = (slug: string) => {
 		if (cart.length > 0 && !confirm("Trocar de loja limpa o carrinho atual. Continuar?")) return;
 		setCart([]);
+		setDiscountApproval(null);
 		setChannelSlug(slug);
 		try {
 			localStorage.setItem(CHANNEL_KEY, slug);
@@ -147,6 +159,7 @@ export function PosScreen({
 					variantName: variant.name,
 					sku: variant.sku ?? null,
 					unitPrice: price,
+					listPrice: variantPromo(variant)?.listPrice ?? null,
 					quantity: 1,
 					maxQuantity: max,
 					thumbnail: product.thumbnail?.url ?? null,
@@ -177,10 +190,15 @@ export function PosScreen({
 
 	const items = cart.reduce((n, l) => n + l.quantity, 0);
 	const subtotal = round2(cart.reduce((sum, l) => sum + l.unitPrice * l.quantity, 0));
+	// Economia das promoções do canal (já descontada no subtotal).
+	const promoSavings = round2(
+		cart.reduce((sum, l) => sum + (l.listPrice != null ? (l.listPrice - l.unitPrice) * l.quantity : 0), 0),
+	);
 	const discountValue = parseMoney(discountInput);
 	const discountInvalid = Number.isNaN(discountValue) || discountValue < 0 || discountValue > subtotal;
 	const discount = discountInvalid ? 0 : round2(discountValue);
 	const afterDiscount = round2(subtotal - discount);
+	const approvalOk = discount === 0 || discountApproval?.valor === discount;
 	const cashbackBalance = customer && cashback?.saldo ? Number(cashback.saldo) : 0;
 	const cashbackUsed = useCashback ? round2(Math.min(cashbackBalance, afterDiscount)) : 0;
 	const total = round2(afterDiscount - cashbackUsed);
@@ -192,6 +210,7 @@ export function PosScreen({
 		setCart([]);
 		setCustomer(null);
 		setDiscountInput("");
+		setDiscountApproval(null);
 		setUseCashback(false);
 		setDialog(null);
 	};
@@ -203,7 +222,7 @@ export function PosScreen({
 
 	return (
 		<div className="flex h-full flex-col">
-			<header className="flex flex-wrap items-center justify-between gap-3 border-b border-neutral-900 px-4 py-3 sm:px-6">
+			<header className="flex flex-wrap items-center justify-between gap-3 border-b border-neutral-900 px-4 py-2 sm:px-6 xl:py-3">
 				<div className="flex items-center gap-3">
 					<span className="flex items-center gap-2">
 						<BrandHorizontal className="h-6 w-auto" />
@@ -242,18 +261,18 @@ export function PosScreen({
 				</div>
 			</header>
 
-			<div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4 sm:p-6 lg:flex-row lg:overflow-hidden">
+			<div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3 sm:p-4 lg:flex-row lg:overflow-hidden xl:gap-4 xl:p-6">
 				<div className="flex min-h-[60vh] flex-1 flex-col lg:min-h-0">
 					<ProductPanel key={channel.slug} channel={channel.slug} onAdd={addToCart} />
 				</div>
 
-				<aside className="flex w-full shrink-0 flex-col gap-4 lg:w-[400px] xl:w-[440px]">
+				<aside className="flex w-full shrink-0 flex-col gap-3 lg:w-[350px] xl:w-[440px] xl:gap-4">
 					{/* Cliente */}
-					<section className="rounded-2xl border border-neutral-800 bg-neutral-950 p-4">
+					<section className="rounded-2xl border border-neutral-800 bg-neutral-950 p-3 xl:p-4">
 						<div className="flex items-center justify-between gap-3">
 							<div className="flex min-w-0 items-center gap-3">
-								<div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-neutral-800">
-									<User className="h-5 w-5 text-neutral-300" />
+								<div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-neutral-800 xl:h-10 xl:w-10">
+									<User className="h-4 w-4 text-neutral-300 xl:h-5 xl:w-5" />
 								</div>
 								<div className="min-w-0">
 									<p className="truncate font-medium">
@@ -261,9 +280,12 @@ export function PosScreen({
 									</p>
 									<p className="truncate text-xs text-neutral-500">
 										{customer
-											? customerCpf(customer)
-												? `CPF ${formatCpf(customerCpf(customer))}`
-												: customer.email
+											? [
+													customerCpf(customer) ? `CPF ${formatCpf(customerCpf(customer))}` : customer.email,
+													customerPhone(customer) && formatPhone(customerPhone(customer)),
+											  ]
+													.filter(Boolean)
+													.join(" · ")
 											: "Sem cliente identificado"}
 									</p>
 								</div>
@@ -280,7 +302,7 @@ export function PosScreen({
 								)}
 								<button
 									onClick={() => setDialog("customer")}
-									className="flex items-center gap-1.5 rounded-lg border border-neutral-700 px-3 py-2 text-sm hover:border-neutral-400"
+									className="flex items-center gap-1.5 rounded-lg border border-neutral-700 px-3 py-1.5 text-sm hover:border-neutral-400 xl:py-2"
 								>
 									<Search className="h-4 w-4" /> {customer ? "Trocar" : "Cliente"}
 								</button>
@@ -323,13 +345,13 @@ export function PosScreen({
 					</section>
 
 					{/* Vendedor */}
-					<section className="rounded-2xl border border-neutral-800 bg-neutral-950 p-4">
+					<section className="rounded-2xl border border-neutral-800 bg-neutral-950 p-3 xl:p-4">
 						<label className="flex items-center gap-3">
-							<span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-neutral-800">
+							<span className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-full bg-neutral-800 xl:flex">
 								<UserCheck className="h-5 w-5 text-neutral-300" />
 							</span>
 							<span className="min-w-0 flex-1">
-								<span className="mb-1 block text-xs text-neutral-500">Vendedor</span>
+								<span className="mb-1 block text-xs text-neutral-500 max-xl:sr-only">Vendedor</span>
 								{sellersError ? (
 									<span className="text-sm text-red-400">{sellersError}</span>
 								) : (
@@ -337,7 +359,7 @@ export function PosScreen({
 										value={sellerEmail}
 										onChange={(e) => setSellerEmail(e.target.value)}
 										disabled={!sellers}
-										className={`w-full rounded-lg bg-black py-2 pl-3 pr-8 text-sm text-neutral-100 focus:ring-white ${
+										className={`w-full rounded-lg bg-black py-1.5 pl-3 pr-8 text-sm text-neutral-100 focus:ring-white xl:py-2 ${
 											sellerMissing ? "border-amber-500" : "border-neutral-800 focus:border-white"
 										}`}
 									>
@@ -347,7 +369,7 @@ export function PosScreen({
 											<option value="">Nenhum vendedor cadastrado nesta loja</option>
 										) : (
 											<>
-												<option value="">Selecione o vendedor</option>
+												<option value="">Vendedor: selecione…</option>
 												{sellers.map((s) => (
 													<option key={s.email} value={s.email}>
 														{s.nome}
@@ -362,8 +384,8 @@ export function PosScreen({
 					</section>
 
 					{/* Carrinho */}
-					<section className="flex min-h-[200px] flex-1 flex-col rounded-2xl border border-neutral-800 bg-neutral-950 lg:min-h-0">
-						<div className="flex items-center justify-between border-b border-neutral-800 px-4 py-3">
+					<section className="flex min-h-[160px] flex-1 flex-col rounded-2xl border border-neutral-800 bg-neutral-950 lg:min-h-0">
+						<div className="flex items-center justify-between border-b border-neutral-800 px-4 py-2 xl:py-3">
 							<h2 className="flex items-center gap-2 font-semibold">
 								<ShoppingCart className="h-5 w-5" /> Carrinho
 							</h2>
@@ -378,15 +400,15 @@ export function PosScreen({
 						</div>
 						{cartNotice && <p className="bg-amber-950 px-4 py-2 text-xs text-amber-300">{cartNotice}</p>}
 						{cart.length === 0 ? (
-							<div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-sm text-neutral-600">
+							<div className="flex flex-1 flex-col items-center justify-center gap-2 p-4 text-sm text-neutral-600 xl:p-6">
 								<ShoppingCart className="h-8 w-8" />
 								Nenhum item. Busque ou clique num produto.
 							</div>
 						) : (
 							<ul className="min-h-0 flex-1 divide-y divide-neutral-900 overflow-y-auto">
 								{cart.map((line) => (
-									<li key={line.variantId} className="flex gap-3 px-4 py-3">
-										<div className="flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-neutral-900">
+									<li key={line.variantId} className="flex gap-3 px-3 py-2 xl:px-4 xl:py-3">
+										<div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-neutral-900 xl:h-12 xl:w-12">
 											{line.thumbnail ? (
 												// eslint-disable-next-line @next/next/no-img-element
 												<img src={line.thumbnail} alt="" className="h-full w-full object-cover" />
@@ -399,7 +421,7 @@ export function PosScreen({
 											<p className="truncate text-xs text-neutral-500">
 												{[line.variantName, line.sku && `SKU ${line.sku}`].filter(Boolean).join(" · ")}
 											</p>
-											<div className="mt-2 flex items-center justify-between">
+											<div className="mt-1 flex items-center justify-between xl:mt-2">
 												<div className="flex items-center rounded-lg border border-neutral-800">
 													<button
 														onClick={() => setQuantity(line.variantId, line.quantity - 1)}
@@ -417,8 +439,24 @@ export function PosScreen({
 														<Plus className="h-3.5 w-3.5" />
 													</button>
 												</div>
-												<span className="text-sm font-semibold tabular-nums">
-													{formatMoney(line.unitPrice * line.quantity)}
+												<span className="text-right tabular-nums">
+													{line.listPrice != null && (
+														<span className="block text-[11px] text-neutral-500">
+															<span className="mr-1 rounded bg-lime-400 px-1 font-bold text-black">
+																-{Math.round((1 - line.unitPrice / line.listPrice) * 100)}%
+															</span>
+															<span className="line-through">
+																{formatMoney(line.listPrice * line.quantity)}
+															</span>
+														</span>
+													)}
+													<span
+														className={`text-sm font-semibold ${
+															line.listPrice != null ? "text-lime-400" : ""
+														}`}
+													>
+														{formatMoney(line.unitPrice * line.quantity)}
+													</span>
 												</span>
 											</div>
 										</div>
@@ -436,15 +474,27 @@ export function PosScreen({
 					</section>
 
 					{/* Resumo */}
-					<section className="space-y-2 rounded-2xl border border-neutral-800 bg-neutral-950 p-4">
-						<div className="flex justify-between text-sm text-neutral-400">
+					<section className="space-y-1.5 rounded-2xl border border-neutral-800 bg-neutral-950 p-3 xl:space-y-2 xl:p-4">
+						<div className="flex justify-between text-sm text-neutral-400 max-xl:hidden">
 							<span>Itens</span>
 							<span className="tabular-nums">{items}</span>
 						</div>
 						<div className="flex justify-between text-sm text-neutral-400">
-							<span>Subtotal</span>
+							<span>
+								Subtotal
+								<span className="xl:hidden">
+									{" "}
+									({items} {items === 1 ? "item" : "itens"})
+								</span>
+							</span>
 							<span className="tabular-nums">{formatMoney(subtotal)}</span>
 						</div>
+						{promoSavings > 0 && (
+							<div className="flex justify-between text-sm text-lime-400">
+								<span>Economia com promoções</span>
+								<span className="tabular-nums">{formatMoney(promoSavings)}</span>
+							</div>
+						)}
 						<div className="flex items-center justify-between gap-3 text-sm text-neutral-400">
 							<label htmlFor="desconto">Desconto (R$)</label>
 							<input
@@ -460,15 +510,22 @@ export function PosScreen({
 								}`}
 							/>
 						</div>
+						{discount > 0 && (
+							<p className={`text-right text-xs ${approvalOk ? "text-emerald-400" : "text-amber-400"}`}>
+								{approvalOk
+									? `Desconto autorizado por ${discountApproval?.nome ?? ""}`
+									: "Desconto: pede a senha PDV de um gerente ao finalizar"}
+							</p>
+						)}
 						{cashbackUsed > 0 && (
 							<div className="flex justify-between text-sm text-emerald-400">
 								<span>Cashback usado</span>
 								<span className="tabular-nums">− {formatMoney(cashbackUsed)}</span>
 							</div>
 						)}
-						<div className="flex items-baseline justify-between border-t border-neutral-800 pt-3">
+						<div className="flex items-baseline justify-between border-t border-neutral-800 pt-2 xl:pt-3">
 							<span className="text-lg font-semibold">TOTAL</span>
-							<span className="text-3xl font-bold tabular-nums">{formatMoney(total)}</span>
+							<span className="text-2xl font-bold tabular-nums xl:text-3xl">{formatMoney(total)}</span>
 						</div>
 						{cashbackEarned > 0 && cart.length > 0 && (
 							<p className="flex items-center gap-1.5 text-xs text-emerald-400">
@@ -480,9 +537,9 @@ export function PosScreen({
 							<p className="text-xs text-amber-400">Selecione o vendedor para finalizar.</p>
 						)}
 						<button
-							onClick={() => setDialog("payment")}
+							onClick={() => setDialog(approvalOk ? "payment" : "pin")}
 							disabled={cart.length === 0 || (discountInvalid && !!discountInput) || sellerMissing}
-							className="mt-2 w-full rounded-xl bg-emerald-500 px-4 py-4 text-lg font-bold tracking-wide text-black hover:bg-emerald-400 disabled:bg-neutral-800 disabled:text-neutral-500"
+							className="mt-1 w-full rounded-xl bg-emerald-500 px-4 py-3 text-lg font-bold tracking-wide text-black hover:bg-emerald-400 disabled:bg-neutral-800 disabled:text-neutral-500 xl:mt-2 xl:py-4"
 						>
 							FINALIZAR VENDA
 						</button>
@@ -499,11 +556,23 @@ export function PosScreen({
 					}}
 				/>
 			)}
+			{dialog === "pin" && (
+				<PinDialog
+					channelSlug={channel.slug}
+					discount={discount}
+					onClose={() => setDialog(null)}
+					onApproved={(authorizer) => {
+						setDiscountApproval({ ...authorizer, valor: discount });
+						setDialog("payment");
+					}}
+				/>
+			)}
 			{dialog === "payment" && (
 				<PaymentDialog
 					total={total}
 					cashbackEarned={cashbackEarned}
 					cashbackDays={cashback?.validade_dias ?? null}
+					customerCpf={customer ? customerCpf(customer) : ""}
 					onClose={() => setDialog(null)}
 					onNewSale={resetSale}
 					onConfirm={async (payment, cashReceived, onStep) => {
@@ -513,6 +582,7 @@ export function PosScreen({
 							customer,
 							lines: cart,
 							discount,
+							discountApprovedBy: discount > 0 ? discountApproval : null,
 							cashback: cashbackUsed,
 							sellerEmail: sellerEmail || null,
 							payment,
@@ -531,6 +601,7 @@ export function PosScreen({
 							result,
 							lines: cart,
 							discount,
+							discountApprovedBy: discount > 0 ? discountApproval?.nome ?? null : null,
 							cashback: cashbackUsed,
 							payment,
 							cashReceived,
