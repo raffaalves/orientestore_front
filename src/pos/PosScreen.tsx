@@ -575,7 +575,7 @@ export function PosScreen({
 					customerCpf={customer ? customerCpf(customer) : ""}
 					onClose={() => setDialog(null)}
 					onNewSale={resetSale}
-					onConfirm={async (payment, cashReceived, onStep) => {
+					onConfirm={async (payments, onStep) => {
 						const result = await finalizeSale(client, {
 							channelId: channel.id,
 							channelSlug: channel.slug,
@@ -585,8 +585,7 @@ export function PosScreen({
 							discountApprovedBy: discount > 0 ? discountApproval : null,
 							cashback: cashbackUsed,
 							sellerEmail: sellerEmail || null,
-							payment,
-							cashReceived,
+							payments,
 							expectedTotal: total,
 							onStep,
 						});
@@ -603,8 +602,7 @@ export function PosScreen({
 							discount,
 							discountApprovedBy: discount > 0 ? discountApproval?.nome ?? null : null,
 							cashback: cashbackUsed,
-							payment,
-							cashReceived,
+							payments,
 							operator: [operator.firstName, operator.lastName].filter(Boolean).join(" ") || operator.email,
 							seller: sellers?.find((s) => s.email === sellerEmail)?.nome ?? null,
 							customer: customer

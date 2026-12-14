@@ -8,11 +8,14 @@ export function Modal({
 	onClose,
 	children,
 	wide = false,
+	size,
 }: {
 	title: string;
 	onClose?: () => void;
 	children: ReactNode;
 	wide?: boolean;
+	/** "xl": janela larga (finalização da venda). */
+	size?: "xl";
 }) {
 	useEffect(() => {
 		if (!onClose) return;
@@ -23,23 +26,23 @@ export function Modal({
 
 	return (
 		<div
-			className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
+			className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
 			onMouseDown={(e) => e.target === e.currentTarget && onClose?.()}
 		>
 			<div
 				role="dialog"
 				aria-modal="true"
 				aria-label={title}
-				className={`flex max-h-[90vh] w-full flex-col rounded-2xl border border-neutral-800 bg-neutral-950 shadow-2xl ${
-					wide ? "max-w-2xl" : "max-w-md"
+				className={`flex max-h-[92vh] w-full flex-col rounded-2xl border border-neutral-700 bg-neutral-900 shadow-2xl shadow-black/60 ring-1 ring-white/5 ${
+					size === "xl" ? "max-w-4xl" : wide ? "max-w-2xl" : "max-w-md"
 				}`}
 			>
-				<header className="flex items-center justify-between border-b border-neutral-800 px-5 py-4">
+				<header className="flex items-center justify-between border-b border-neutral-700/70 px-5 py-4">
 					<h2 className="text-lg font-semibold">{title}</h2>
 					{onClose && (
 						<button
 							onClick={onClose}
-							className="rounded-lg p-1 text-neutral-400 hover:bg-neutral-800 hover:text-white"
+							className="rounded-lg p-1 text-neutral-400 hover:bg-neutral-700 hover:text-white"
 							aria-label="Fechar"
 						>
 							<X className="h-5 w-5" />

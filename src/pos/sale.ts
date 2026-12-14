@@ -1,6 +1,13 @@
 import { type Client } from "urql";
 import { assertNoErrors, mutate } from "./api";
-import { PICKUP_METHOD_NAME, paymentLabel, storeAddress, type PaymentChoice } from "./config";
+import {
+	PICKUP_METHOD_NAME,
+	cashSummary,
+	paymentLabel,
+	paymentsLabel,
+	storeAddress,
+	type PaymentPart,
+} from "./config";
 import { round2 } from "./format";
 import {
 	DiscountValueTypeEnum,
@@ -42,8 +49,8 @@ export type SaleInput = {
 	cashback: number;
 	/** E-mail do vendedor que recebe a venda. */
 	sellerEmail: string | null;
-	payment: PaymentChoice;
-	cashReceived: number | null;
+	/** Formas de pagamento usadas (uma ou mais); a soma de `amount` é o total. */
+	payments: PaymentPart[];
 	expectedTotal: number;
 	onStep?: (step: string) => void;
 };
@@ -58,9 +65,16 @@ export type SaleResult = {
 };
 
 export async function finalizeSale(client: Client, input: SaleInput): Promise<SaleResult> {
-	const { customer, channelSlug, payment, cashReceived, expectedTotal, onStep } = input;
-	const label = paymentLabel(payment);
-	const isCash = payment.method.tipo === "dinheiro";
+	const { customer, channelSlug, payments, expectedTotal, onStep } = input;
+	if (payments.length === 0) throw new Error("Informe a forma de pagamento.");
+	const paid = round2(payments.reduce((sum, p) => sum + p.amount, 0));
+	if (Math.abs(paid - expectedTotal) > 0.009) {
+		throw new Error(
+			`Os pagamentos somam R$ ${paid.toFixed(2)}, mas o total é R$ ${expectedTotal.toFixed(2)}.`,
+		);
+	}
+	const label = paymentsLabel(payments);
+	const cash = cashSummary(payments);
 	const address = {
 		...storeAddress(channelSlug),
 		firstName: customer?.firstName || "Consumidor",
@@ -68,12 +82,38 @@ export async function finalizeSale(client: Client, input: SaleInput): Promise<Sa
 		skipValidation: true,
 	};
 
-	const metadata: MetadataInput[] = [
-		{ key: "origem", value: "pdv" },
-		{ key: "forma_pagamento", value: payment.method.codigo },
-		{ key: "forma_pagamento_tipo", value: payment.method.tipo },
-		{ key: "forma_pagamento_nome", value: label },
-	];
+	const metadata: MetadataInput[] = [{ key: "origem", value: "pdv" }];
+	if (payments.length === 1) {
+		const [only] = payments;
+		metadata.push(
+			{ key: "forma_pagamento", value: only.method.codigo },
+			{ key: "forma_pagamento_tipo", value: only.method.tipo },
+			{ key: "forma_pagamento_nome", value: label },
+		);
+		if (only.method.tipo === "credito") {
+			metadata.push({ key: "parcelas", value: String(only.installments) });
+		}
+	} else {
+		// Pagamento dividido: o detalhe de cada forma vai em "pagamentos" (JSON),
+		// lido pelos relatórios, pelo widget do pedido e pela NFC-e.
+		metadata.push(
+			{ key: "forma_pagamento", value: "multiplo" },
+			{ key: "forma_pagamento_tipo", value: "multiplo" },
+			{ key: "forma_pagamento_nome", value: label },
+			{
+				key: "pagamentos",
+				value: JSON.stringify(
+					payments.map((p) => ({
+						codigo: p.method.codigo,
+						tipo: p.method.tipo,
+						nome: paymentLabel(p),
+						valor: p.amount.toFixed(2),
+						...(p.method.tipo === "credito" ? { parcelas: p.installments } : {}),
+					})),
+				),
+			},
+		);
+	}
 	if (input.sellerEmail) metadata.push({ key: "vendedor", value: input.sellerEmail });
 	if (input.discount > 0 && input.discountApprovedBy) {
 		metadata.push(
@@ -82,13 +122,10 @@ export async function finalizeSale(client: Client, input: SaleInput): Promise<Sa
 		);
 	}
 	if (input.cashback > 0) metadata.push({ key: "cashback_resgate", value: input.cashback.toFixed(2) });
-	if (payment.method.tipo === "credito") {
-		metadata.push({ key: "parcelas", value: String(payment.installments) });
-	}
-	if (isCash && cashReceived != null) {
+	if (cash) {
 		metadata.push(
-			{ key: "valor_recebido", value: cashReceived.toFixed(2) },
-			{ key: "troco", value: round2(cashReceived - expectedTotal).toFixed(2) },
+			{ key: "valor_recebido", value: cash.received.toFixed(2) },
+			{ key: "troco", value: cash.change.toFixed(2) },
 		);
 	}
 
@@ -202,7 +239,7 @@ export async function finalizeSale(client: Client, input: SaleInput): Promise<Sa
 		orderId: completed.id,
 		number: completed.number,
 		total,
-		change: isCash && cashReceived != null ? round2(cashReceived - total) : null,
+		change: cash ? cash.change : null,
 		warnings,
 	};
 }

@@ -8,7 +8,7 @@
  * Quando a NFC-e for integrada, este comprovante dá lugar ao DANFE NFC-e
  * (mesmo caminho de impressão, com chave de acesso e QR Code).
  */
-import { paymentLabel, type PaymentChoice } from "./config";
+import { cashSummary, paymentLabel, paymentsLabel, type PaymentPart } from "./config";
 import { formatCpf, round2 } from "./format";
 import { type CartLine, type SaleResult } from "./sale";
 
@@ -36,7 +36,10 @@ export type Receipt = {
 	discountApprovedBy: string | null;
 	cashback: number;
 	total: number;
+	/** Resumo (rótulo único): mantido para apps desktop anteriores ao pagamento dividido. */
 	payment: { label: string; installments: number; installmentValue: number | null };
+	/** Cada forma usada na venda, com o valor pago nela. */
+	payments: { label: string; amount: number; installments: number; installmentValue: number | null }[];
 	cashReceived: number | null;
 	change: number | null;
 	cashbackEarned: { value: number; days: number | null } | null;
@@ -52,8 +55,7 @@ export function buildReceipt(args: {
 	discount: number;
 	discountApprovedBy?: string | null;
 	cashback: number;
-	payment: PaymentChoice;
-	cashReceived: number | null;
+	payments: PaymentPart[];
 	operator: string;
 	seller: string | null;
 	customer: { name: string; cpf: string | null } | null;
@@ -71,7 +73,17 @@ export function buildReceipt(args: {
 	const promoSavings = round2(
 		lines.reduce((sum, l) => sum + (l.listPrice != null ? (l.listPrice - l.unitPrice) * l.quantity : 0), 0),
 	);
-	const installments = args.payment.method.tipo === "credito" ? args.payment.installments : 1;
+	const payments = args.payments.map((p) => {
+		const installments = p.method.tipo === "credito" ? p.installments : 1;
+		return {
+			label: paymentLabel(p),
+			amount: p.amount,
+			installments,
+			installmentValue: installments > 1 ? round2(p.amount / installments) : null,
+		};
+	});
+	const single = payments.length === 1 ? payments[0] : null;
+	const cash = cashSummary(args.payments);
 	return {
 		store: { name: args.storeName, address: args.storeAddress },
 		orderNumber: args.result.number,
@@ -89,14 +101,15 @@ export function buildReceipt(args: {
 		cashback: args.cashback,
 		total: args.result.total,
 		payment: {
-			label: paymentLabel(args.payment),
-			installments,
-			installmentValue: installments > 1 ? round2(args.result.total / installments) : null,
+			label: paymentsLabel(args.payments),
+			installments: single?.installments ?? 1,
+			installmentValue: single?.installmentValue ?? null,
 		},
-		cashReceived: args.cashReceived,
+		payments,
+		cashReceived: cash?.received ?? null,
 		change: args.result.change,
 		cashbackEarned: args.cashbackEarned > 0 ? { value: args.cashbackEarned, days: args.cashbackDays } : null,
-		openDrawer: args.payment.method.tipo === "dinheiro",
+		openDrawer: cash != null,
 	};
 }
 
@@ -196,11 +209,21 @@ export function receiptHtml(r: Receipt, paperWidthMm: 58 | 80 = 80): string {
 	${row("Valor com desconto", brl(r.total))}
 	<hr>
 	${row("TOTAL PAGO", brl(r.total), true)}
-	${row("Forma de pagamento", r.payment.label)}
 	${
-		r.payment.installmentValue
-			? row("Parcelas", `${r.payment.installments}x de ${brl(r.payment.installmentValue)}`)
-			: ""
+		r.payments.length === 1
+			? row("Forma de pagamento", r.payments[0].label) +
+			  (r.payments[0].installmentValue
+					? row("Parcelas", `${r.payments[0].installments}x de ${brl(r.payments[0].installmentValue)}`)
+					: "")
+			: `<div class="info">Formas de pagamento:</div>${r.payments
+					.map(
+						(p) =>
+							row(`  ${p.label}`, brl(p.amount)) +
+							(p.installmentValue
+								? `<div class="muted">&nbsp;&nbsp;${p.installments}x de ${brl(p.installmentValue)}</div>`
+								: ""),
+					)
+					.join("")}`
 	}
 	${r.cashReceived != null ? row("Valor recebido", brl(r.cashReceived)) : ""}
 	${r.change != null ? row("Troco", brl(r.change)) : ""}
