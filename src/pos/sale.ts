@@ -47,6 +47,8 @@ export type SaleInput = {
 	discountApprovedBy?: { email: string; nome: string } | null;
 	/** Cashback do cliente usado nesta venda (R$), aplicado como desconto. */
 	cashback: number;
+	/** Promoção "Leve junto" (R$), calculada pelo backend para estes itens. */
+	leveJunto?: { name: string; value: number } | null;
 	/** E-mail do vendedor que recebe a venda. */
 	sellerEmail: string | null;
 	/** Formas de pagamento usadas (uma ou mais); a soma de `amount` é o total. */
@@ -122,6 +124,13 @@ export async function finalizeSale(client: Client, input: SaleInput): Promise<Sa
 		);
 	}
 	if (input.cashback > 0) metadata.push({ key: "cashback_resgate", value: input.cashback.toFixed(2) });
+	const leveJunto = input.leveJunto && input.leveJunto.value > 0 ? input.leveJunto : null;
+	if (leveJunto) {
+		metadata.push(
+			{ key: "leve_junto", value: leveJunto.name },
+			{ key: "leve_junto_valor", value: leveJunto.value.toFixed(2) },
+		);
+	}
 	if (cash) {
 		metadata.push(
 			{ key: "valor_recebido", value: cash.received.toFixed(2) },
@@ -162,12 +171,14 @@ export async function finalizeSale(client: Client, input: SaleInput): Promise<Sa
 			assertNoErrors(updated.draftOrderUpdate?.errors, "Erro ao definir a retirada na loja");
 		}
 
-		// O Saleor aceita um único desconto manual por pedido: desconto do caixa
-		// e cashback vão juntos; o backend debita o cashback ao finalizar.
-		const totalDiscount = round2(input.discount + input.cashback);
+		// O Saleor aceita um único desconto manual por pedido: promoção "Leve
+		// junto", desconto do caixa e cashback vão juntos; o backend debita o
+		// cashback ao finalizar.
+		const totalDiscount = round2((leveJunto?.value ?? 0) + input.discount + input.cashback);
 		if (totalDiscount > 0) {
 			onStep?.("Aplicando desconto…");
 			const reason = [
+				leveJunto && `${leveJunto.name}: R$ ${leveJunto.value.toFixed(2)}`,
 				input.discount > 0 &&
 					`Desconto no caixa: R$ ${input.discount.toFixed(2)}${
 						input.discountApprovedBy ? ` (autorizado por ${input.discountApprovedBy.nome})` : ""

@@ -31,7 +31,13 @@ export type Receipt = {
 	/** Economia das promoções do canal (já incluída nos valores dos itens). */
 	promoSavings: number;
 	subtotal: number;
+	/**
+	 * Descontos do pedido sem o cashback: "Leve junto" + desconto do caixa.
+	 * O app desktop (impressão ESC/POS) só conhece este campo.
+	 */
 	discount: number;
+	/** Promoção "Leve junto" (parte de `discount`). */
+	leveJunto: { name: string; value: number } | null;
 	/** Quem autorizou o desconto manual (senha PDV). */
 	discountApprovedBy: string | null;
 	cashback: number;
@@ -52,8 +58,10 @@ export function buildReceipt(args: {
 	storeAddress: string[];
 	result: SaleResult;
 	lines: CartLine[];
+	/** Desconto manual do caixa. */
 	discount: number;
 	discountApprovedBy?: string | null;
+	leveJunto?: { name: string; value: number } | null;
 	cashback: number;
 	payments: PaymentPart[];
 	operator: string;
@@ -84,6 +92,7 @@ export function buildReceipt(args: {
 	});
 	const single = payments.length === 1 ? payments[0] : null;
 	const cash = cashSummary(args.payments);
+	const leveJunto = args.leveJunto && args.leveJunto.value > 0 ? args.leveJunto : null;
 	return {
 		store: { name: args.storeName, address: args.storeAddress },
 		orderNumber: args.result.number,
@@ -96,7 +105,8 @@ export function buildReceipt(args: {
 		lines,
 		promoSavings,
 		subtotal: round2(lines.reduce((sum, l) => sum + l.total, 0)),
-		discount: args.discount,
+		discount: round2(args.discount + (leveJunto?.value ?? 0)),
+		leveJunto,
 		discountApprovedBy: args.discountApprovedBy ?? null,
 		cashback: args.cashback,
 		total: args.result.total,
@@ -144,6 +154,9 @@ export function receiptHtml(r: Receipt, paperWidthMm: 58 | 80 = 80): string {
 		)
 		.join("");
 	const totalDiscount = round2(r.discount + r.cashback);
+	// Comprovantes antigos (sem leveJunto) mostram o desconto inteiro como do caixa.
+	const leveJunto = r.leveJunto ?? null;
+	const cashierDiscount = round2(r.discount - (leveJunto?.value ?? 0));
 	const itemCount = r.lines.reduce((sum, l) => sum + l.quantity, 0);
 	const contentWidth = paperWidthMm === 58 ? 48 : 72;
 	return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Venda #${esc(
@@ -196,11 +209,12 @@ export function receiptHtml(r: Receipt, paperWidthMm: 58 | 80 = 80): string {
 	<hr>
 	${row(`Valor total (${itemCount} ${itemCount === 1 ? "item" : "itens"})`, brl(r.subtotal))}
 	${r.promoSavings > 0 ? row("Economia com promoções", brl(r.promoSavings)) : ""}
+	${leveJunto ? row(leveJunto.name, `- ${brl(leveJunto.value)}`) : ""}
 		${
-			r.discount > 0
+			cashierDiscount > 0
 				? row(
 						r.discountApprovedBy ? `Desconto (aut. ${r.discountApprovedBy})` : "Desconto",
-						`- ${brl(r.discount)}`,
+						`- ${brl(cashierDiscount)}`,
 				  )
 				: ""
 		}

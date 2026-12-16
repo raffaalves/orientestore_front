@@ -23,9 +23,11 @@ import { ProductPanel, type AddToCart } from "./ProductPanel";
 import {
 	cashbackPercent,
 	fetchCashback,
+	fetchLeveJunto,
 	fetchSellers,
 	type Authorizer,
 	type CashbackInfo,
+	type LeveJunto,
 	type Seller,
 } from "./oriente";
 import { storeAddress } from "./config";
@@ -62,6 +64,10 @@ export function PosScreen({
 	const [cashback, setCashback] = useState<CashbackInfo | null>(null);
 	const [cashbackError, setCashbackError] = useState<string | null>(null);
 	const [useCashback, setUseCashback] = useState(false);
+	// Promoção "Leve junto" calculada pelo backend para o carrinho de `key`.
+	const [leveJunto, setLeveJunto] = useState<{ key: string; data: LeveJunto | null; error?: string } | null>(
+		null,
+	);
 
 	const channel = channels.find((c) => c.slug === channelSlug) ?? channels[0];
 
@@ -188,16 +194,52 @@ export function PosScreen({
 		return () => clearTimeout(t);
 	}, [cartNotice]);
 
+	// "Leve junto": recalcula no backend quando o carrinho ou a loja mudam.
+	const cartKey = cart.map((l) => `${l.variantId}:${l.quantity}`).join("|");
+	const leveKey = `${channel.slug}#${cartKey}`;
+	useEffect(() => {
+		if (!cartKey) {
+			setLeveJunto(null);
+			return;
+		}
+		let cancelled = false;
+		const lines = cartKey.split("|").map((part) => {
+			const [variantId, quantity] = part.split(":");
+			return { variantId, quantity: Number(quantity) };
+		});
+		const timer = setTimeout(() => {
+			fetchLeveJunto(channel.slug, lines)
+				.then((data) => !cancelled && setLeveJunto({ key: leveKey, data }))
+				.catch((e: Error) => !cancelled && setLeveJunto({ key: leveKey, data: null, error: e.message }));
+		}, 300);
+		return () => {
+			cancelled = true;
+			clearTimeout(timer);
+		};
+	}, [channel.slug, cartKey, leveKey]);
+	// Enquanto o cálculo não volta para este carrinho, não deixa finalizar.
+	const leveReady = cart.length === 0 || leveJunto?.key === leveKey;
+	const leveData = leveReady ? leveJunto?.data ?? null : null;
+	const levePromo =
+		leveData && Number(leveData.desconto) > 0
+			? {
+					name: leveData.descricao || `Leve junto: ${leveData.nome}`,
+					value: round2(Number(leveData.desconto)),
+			  }
+			: null;
+	const leveByVariant = new Map((leveData?.itens ?? []).map((i) => [i.variante, i]));
+
 	const items = cart.reduce((n, l) => n + l.quantity, 0);
 	const subtotal = round2(cart.reduce((sum, l) => sum + l.unitPrice * l.quantity, 0));
 	// Economia das promoções do canal (já descontada no subtotal).
 	const promoSavings = round2(
 		cart.reduce((sum, l) => sum + (l.listPrice != null ? (l.listPrice - l.unitPrice) * l.quantity : 0), 0),
 	);
+	const afterLeve = round2(subtotal - (levePromo?.value ?? 0));
 	const discountValue = parseMoney(discountInput);
-	const discountInvalid = Number.isNaN(discountValue) || discountValue < 0 || discountValue > subtotal;
+	const discountInvalid = Number.isNaN(discountValue) || discountValue < 0 || discountValue > afterLeve;
 	const discount = discountInvalid ? 0 : round2(discountValue);
-	const afterDiscount = round2(subtotal - discount);
+	const afterDiscount = round2(afterLeve - discount);
 	const approvalOk = discount === 0 || discountApproval?.valor === discount;
 	const cashbackBalance = customer && cashback?.saldo ? Number(cashback.saldo) : 0;
 	const cashbackUsed = useCashback ? round2(Math.min(cashbackBalance, afterDiscount)) : 0;
@@ -457,6 +499,11 @@ export function PosScreen({
 													>
 														{formatMoney(line.unitPrice * line.quantity)}
 													</span>
+													{leveByVariant.has(line.variantId) && (
+														<span className="block text-[11px] text-lime-400">
+															Leve junto − {formatMoney(Number(leveByVariant.get(line.variantId)!.desconto))}
+														</span>
+													)}
 												</span>
 											</div>
 										</div>
@@ -494,6 +541,16 @@ export function PosScreen({
 								<span>Economia com promoções</span>
 								<span className="tabular-nums">{formatMoney(promoSavings)}</span>
 							</div>
+						)}
+						{levePromo && (
+							<div className="flex justify-between gap-3 text-sm text-lime-400">
+								<span className="truncate">{levePromo.name}</span>
+								<span className="shrink-0 tabular-nums">− {formatMoney(levePromo.value)}</span>
+							</div>
+						)}
+						{!leveReady && <p className="text-xs text-neutral-500">Calculando promoções…</p>}
+						{leveReady && leveJunto?.error && (
+							<p className="text-xs text-amber-400">Promoção Leve junto indisponível: {leveJunto.error}</p>
 						)}
 						<div className="flex items-center justify-between gap-3 text-sm text-neutral-400">
 							<label htmlFor="desconto">Desconto (R$)</label>
@@ -538,7 +595,9 @@ export function PosScreen({
 						)}
 						<button
 							onClick={() => setDialog(approvalOk ? "payment" : "pin")}
-							disabled={cart.length === 0 || (discountInvalid && !!discountInput) || sellerMissing}
+							disabled={
+								cart.length === 0 || (discountInvalid && !!discountInput) || sellerMissing || !leveReady
+							}
 							className="mt-1 w-full rounded-xl bg-emerald-500 px-4 py-3 text-lg font-bold tracking-wide text-black hover:bg-emerald-400 disabled:bg-neutral-800 disabled:text-neutral-500 xl:mt-2 xl:py-4"
 						>
 							FINALIZAR VENDA
@@ -583,6 +642,7 @@ export function PosScreen({
 							lines: cart,
 							discount,
 							discountApprovedBy: discount > 0 ? discountApproval : null,
+							leveJunto: levePromo,
 							cashback: cashbackUsed,
 							sellerEmail: sellerEmail || null,
 							payments,
@@ -601,6 +661,7 @@ export function PosScreen({
 							lines: cart,
 							discount,
 							discountApprovedBy: discount > 0 ? discountApproval?.nome ?? null : null,
+							leveJunto: levePromo,
 							cashback: cashbackUsed,
 							payments,
 							operator: [operator.firstName, operator.lastName].filter(Boolean).join(" ") || operator.email,

@@ -103,6 +103,24 @@ export function cashbackPercent(amount: number, tiers: CashbackTier[]): number {
 	return 0;
 }
 
+/** Promoção "Leve junto" aplicada aos itens do carrinho (oriente/leve_junto.py). */
+export type LeveJunto = {
+	/** Valor em R$ ("0.00" = nenhuma promoção vale para estes itens). */
+	desconto: string;
+	nome?: string;
+	/** Texto para o cliente: "Leve junto: <nome>". */
+	descricao?: string;
+	percentual?: string;
+	/** Itens que ganharam o desconto (ID da variante). */
+	itens?: { variante: string; quantidade: number; desconto: string }[];
+};
+
+export const fetchLeveJunto = (channelSlug: string, lines: { variantId: string; quantity: number }[]) =>
+	post<LeveJunto>("pdv/leve-junto", {
+		canal: channelSlug,
+		linhas: lines.map((l) => ({ variante: l.variantId, quantidade: l.quantity })),
+	});
+
 export const fetchPaymentMethods = () =>
 	get<{ formas: PaymentMethod[] }>("pdv/pagamentos").then((d) => d.formas);
 
