@@ -110,7 +110,6 @@ export type LeveJunto = {
 	nome?: string;
 	/** Texto para o cliente: "Leve junto: <nome>". */
 	descricao?: string;
-	percentual?: string;
 	/** Itens que ganharam o desconto (ID da variante). */
 	itens?: { variante: string; quantidade: number; desconto: string }[];
 };
