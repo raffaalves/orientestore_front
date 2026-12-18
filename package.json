@@ -24,6 +24,8 @@
 		"clsx": "2.0.0",
 		"editorjs-html": "3.4.3",
 		"formik": "2.4.5",
+		"jspdf": "4.2.1",
+		"jspdf-autotable": "5.0.9",
 		"libphonenumber-js": "1.10.49",
 		"lodash-es": "4.17.21",
 		"lucide-react": "0.292.0",

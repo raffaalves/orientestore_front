@@ -5,9 +5,11 @@ import { useEffect, useMemo, useState } from "react";
 import { useClient } from "urql";
 import { FinalizeDialog } from "./FinalizeDialog";
 import { ProductList, variantPrice, type AddVariant } from "./ProductList";
-import { finalizeWholesale, type WholesaleLine } from "./sale";
-import { CustomerDialog, customerDocument, customerName } from "@/pos/CustomerDialog";
-import { formatMoney, parseMoney, round2 } from "@/pos/format";
+import { type WholesalePdf } from "./pdf";
+import { deliveryLabel, finalizeWholesale, type WholesaleLine } from "./sale";
+import { CustomerDialog, customerDocument, customerName, customerPhone } from "@/pos/CustomerDialog";
+import { paymentLabel, storeAddress } from "@/pos/config";
+import { formatMoney, formatPhone, parseMoney, round2 } from "@/pos/format";
 import { fetchSellers, syncWholesaleProducts, type Seller } from "@/pos/oriente";
 import { type Operator, type PosChannel } from "@/pos/session";
 import { type PosCustomerFragment } from "@/gql/graphql";
@@ -493,8 +495,8 @@ export function AtacadoScreen({
 					subtotal={subtotal}
 					onClose={() => setDialog(null)}
 					onNewSale={resetSale}
-					onConfirm={(data, onStep) =>
-						finalizeWholesale(client, {
+					onConfirm={async (data, onStep) => {
+						const result = await finalizeWholesale(client, {
 							channelId: channel.id,
 							channelSlug: channel.slug,
 							customer,
@@ -506,8 +508,53 @@ export function AtacadoScreen({
 							payment: data.payment,
 							expectedTotal: data.total,
 							onStep,
-						})
-					}
+						});
+						const address = storeAddress(channel.slug);
+						const installments = data.payment.method.tipo === "credito" ? data.payment.installments : 1;
+						const pdf: WholesalePdf = {
+							store: {
+								name: channel.name,
+								address: [
+									// Sem endereço cadastrado para o canal: só cidade/CEP.
+									[address.streetAddress1, address.streetAddress2]
+										.filter((part) => part && part !== "Loja física")
+										.join(" - "),
+									[address.city, address.countryArea].filter(Boolean).join(" - "),
+									address.postalCode ? `CEP ${address.postalCode}` : "",
+								].filter(Boolean),
+							},
+							orderNumber: result.number,
+							date: new Date().toISOString(),
+							seller:
+								sellers?.find((s) => s.email === sellerEmail)?.nome ||
+								[operator.firstName, operator.lastName].filter(Boolean).join(" ") ||
+								operator.email,
+							customer: {
+								name: customer ? customerName(customer) : "",
+								document: customer ? customerDocument(customer) : "",
+								phone: customer && customerPhone(customer) ? formatPhone(customerPhone(customer)) : "",
+								email: customer && !customer.email.endsWith("@sem-email.oriente.local") ? customer.email : "",
+							},
+							lines: lines.map((l) => ({
+								name: [l.productName, l.variantName].filter(Boolean).join(" · "),
+								sku: l.sku,
+								quantity: l.quantity,
+								unitPrice: l.unitPrice,
+								total: round2(l.unitPrice * l.quantity),
+							})),
+							subtotal,
+							shipping: data.shipping,
+							total: result.total,
+							payment: {
+								label: paymentLabel(data.payment),
+								installments,
+								installmentValue: installments > 1 ? round2(result.total / installments) : null,
+							},
+							delivery: deliveryLabel(data.delivery),
+							notes: data.notes.trim(),
+						};
+						return { ...result, pdf };
+					}}
 				/>
 			)}
 		</div>

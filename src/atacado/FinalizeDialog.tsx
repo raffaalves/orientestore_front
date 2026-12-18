@@ -1,7 +1,8 @@
 "use client";
 
-import { CalendarDays, CheckCircle2, Loader2, X } from "lucide-react";
+import { CalendarDays, CheckCircle2, FileDown, Loader2, X } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { downloadWholesalePdf, type WholesalePdf } from "./pdf";
 import { deliveryLabel, type Delivery, type WholesaleSaleResult } from "./sale";
 import { installmentOptions, paymentLabel, type PaymentChoice, type PaymentMethod } from "@/pos/config";
 import { formatMoney, parseMoney, round2 } from "@/pos/format";
@@ -14,6 +15,8 @@ export type FinalizeData = {
 	notes: string;
 	total: number;
 };
+
+type DoneSale = WholesaleSaleResult & { pdf: WholesalePdf };
 
 const field =
 	"w-full rounded-xl border-neutral-300 bg-white px-3 py-2.5 text-neutral-900 placeholder:text-neutral-400 focus:border-neutral-900 focus:ring-neutral-900";
@@ -52,7 +55,7 @@ export function FinalizeDialog({
 }: {
 	subtotal: number;
 	onClose: () => void;
-	onConfirm: (data: FinalizeData, onStep: (s: string) => void) => Promise<WholesaleSaleResult>;
+	onConfirm: (data: FinalizeData, onStep: (s: string) => void) => Promise<DoneSale>;
 	onNewSale: () => void;
 }) {
 	const [methods, setMethods] = useState<PaymentMethod[] | null>(null);
@@ -77,7 +80,29 @@ export function FinalizeDialog({
 	const [notes, setNotes] = useState("");
 	const [step, setStep] = useState<string | null>(null);
 	const [error, setError] = useState<string | null>(null);
-	const [result, setResult] = useState<WholesaleSaleResult | null>(null);
+	const [result, setResult] = useState<DoneSale | null>(null);
+	const [pdfBusy, setPdfBusy] = useState(false);
+	const [pdfError, setPdfError] = useState<string | null>(null);
+
+	const savePdf = async (pdf: WholesalePdf) => {
+		setPdfBusy(true);
+		setPdfError(null);
+		try {
+			await downloadWholesalePdf(pdf);
+		} catch (e) {
+			setPdfError(`Não foi possível gerar o PDF: ${(e as Error).message}`);
+		} finally {
+			setPdfBusy(false);
+		}
+	};
+
+	// PDF do pedido baixado automaticamente ao fim da venda.
+	const autoPdf = useRef<string | null>(null);
+	useEffect(() => {
+		if (!result || autoPdf.current === result.orderId) return;
+		autoPdf.current = result.orderId;
+		void savePdf(result.pdf);
+	}, [result]);
 
 	useEffect(() => {
 		fetchPaymentMethods()
@@ -158,6 +183,17 @@ export function FinalizeDialog({
 								{w}
 							</p>
 						))}
+						{pdfError && (
+							<p className="rounded-xl bg-red-50 px-4 py-2 text-left text-sm text-red-700">{pdfError}</p>
+						)}
+						<button
+							onClick={() => void savePdf(result.pdf)}
+							disabled={pdfBusy}
+							className="flex w-full items-center justify-center gap-2 rounded-xl border border-neutral-900 px-4 py-3 font-semibold text-neutral-900 hover:bg-neutral-50 disabled:opacity-50"
+						>
+							{pdfBusy ? <Loader2 className="h-5 w-5 animate-spin" /> : <FileDown className="h-5 w-5" />}
+							Baixar PDF do pedido
+						</button>
 						<button
 							onClick={onNewSale}
 							className="w-full rounded-xl bg-neutral-900 px-4 py-3 font-semibold text-white hover:bg-neutral-700"
