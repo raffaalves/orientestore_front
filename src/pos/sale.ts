@@ -95,6 +95,16 @@ export async function finalizeSale(client: Client, input: SaleInput): Promise<Sa
 		if (only.method.tipo === "credito") {
 			metadata.push({ key: "parcelas", value: String(only.installments) });
 		}
+		if (only.cartao) {
+			metadata.push(
+				{ key: "cartao_nsu", value: only.cartao.nsu },
+				{ key: "cartao_autorizacao", value: only.cartao.autorizacao },
+				{ key: "cartao_captura", value: only.cartao.captura === "tef" ? "tef" : "maquininha_avulsa" },
+				...(only.cartao.bandeira ? [{ key: "cartao_bandeira", value: only.cartao.bandeira }] : []),
+				...(only.cartao.nsuSitef ? [{ key: "cartao_nsu_sitef", value: only.cartao.nsuSitef }] : []),
+				...(only.cartao.viaLoja ? [{ key: "cartao_comprovante_loja", value: only.cartao.viaLoja }] : []),
+			);
+		}
 	} else {
 		// Pagamento dividido: o detalhe de cada forma vai em "pagamentos" (JSON),
 		// lido pelos relatórios, pelo widget do pedido e pela NFC-e.
@@ -111,6 +121,16 @@ export async function finalizeSale(client: Client, input: SaleInput): Promise<Sa
 						nome: paymentLabel(p),
 						valor: p.amount.toFixed(2),
 						...(p.method.tipo === "credito" ? { parcelas: p.installments } : {}),
+						...(p.cartao
+							? {
+									nsu: p.cartao.nsu,
+									autorizacao: p.cartao.autorizacao,
+									captura: p.cartao.captura === "tef" ? "tef" : "maquininha_avulsa",
+									...(p.cartao.bandeira ? { bandeira: p.cartao.bandeira } : {}),
+									...(p.cartao.nsuSitef ? { nsu_sitef: p.cartao.nsuSitef } : {}),
+									...(p.cartao.viaLoja ? { comprovante_loja: p.cartao.viaLoja } : {}),
+							  }
+							: {}),
 					})),
 				),
 			},

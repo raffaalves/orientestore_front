@@ -80,7 +80,44 @@ export function paymentLabel({ method, installments }: PaymentChoice): string {
  * `amount` é o valor abatido da venda; em dinheiro, `received` é o que o
  * cliente entregou (o que passar de `amount` é troco).
  */
-export type PaymentPart = PaymentChoice & { amount: number; received: number | null };
+export type PaymentPart = PaymentChoice & {
+	amount: number;
+	received: number | null;
+	/** Cartão: cobrado no TEF (app Windows) ou na maquininha avulsa (digitado pelo caixa). */
+	cartao?: CardProof | null;
+};
+
+/** NSU e código de autorização do comprovante do cartão. */
+export type CardProof = {
+	nsu: string;
+	autorizacao: string;
+	/** tef = pinpad do caixa (app Windows); sem valor = maquininha avulsa. */
+	captura?: "tef";
+	bandeira?: string;
+	nsuSitef?: string;
+	/** Comprovantes do TEF (texto pronto para a bobina). */
+	viaCliente?: string;
+	viaLoja?: string;
+};
+
+/** Crédito e débito são passados na maquininha e pedem NSU + autorização. */
+export const isCardPayment = (method: PaymentMethod) => method.tipo === "credito" || method.tipo === "debito";
+
+/** "NSU 123456 · Aut. A1B2C3" (vazio sem comprovante). */
+export const cardProofLabel = (cartao?: CardProof | null) =>
+	cartao
+		? `${cartao.captura === "tef" ? "TEF · " : ""}${cartao.bandeira ? `${cartao.bandeira} · ` : ""}NSU ${
+				cartao.nsu
+		  } · Aut. ${cartao.autorizacao}`
+		: "";
+
+/** NSU: só dígitos (até 12). Autorização: letras e números (até 12). */
+export const normalizeNsu = (v: string) => v.replace(/\D/g, "").slice(0, 12);
+export const normalizeAuthCode = (v: string) =>
+	v
+		.toUpperCase()
+		.replace(/[^0-9A-Z]/g, "")
+		.slice(0, 12);
 
 /** Rótulo do conjunto: "PIX" ou "Dinheiro + Cartão de crédito 2x". */
 export const paymentsLabel = (parts: PaymentPart[]) => parts.map(paymentLabel).join(" + ");
