@@ -501,7 +501,7 @@ export function PosScreen({
 													</span>
 													{leveByVariant.has(line.variantId) && (
 														<span className="block text-[11px] text-lime-400">
-															Leve junto − {formatMoney(Number(leveByVariant.get(line.variantId)!.desconto))}
+															Promoção − {formatMoney(Number(leveByVariant.get(line.variantId)!.desconto))}
 														</span>
 													)}
 												</span>
