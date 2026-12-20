@@ -14,16 +14,11 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import {
-	cardProofLabel,
 	installmentOptions,
-	isCardPayment,
-	normalizeAuthCode,
-	normalizeNsu,
 	paymentLabel,
 	type PaymentMethod,
 	type PaymentPart,
 	type PaymentType,
-	type CardProof,
 } from "./config";
 import { formatCpf, formatMoney, isValidCpf, onlyDigits, parseMoney, round2 } from "./format";
 import { inputClass, Modal } from "./Modal";
@@ -32,8 +27,6 @@ import { fetchPaymentMethods } from "./oriente";
 import { printReceipt } from "./printer";
 import { type Receipt } from "./receipt";
 import { type SaleResult } from "./sale";
-import { newTefDoc, tefBridge } from "./tef";
-import { TefDialog } from "./TefDialog";
 
 type DoneSale = SaleResult & { receipt: Receipt };
 type PrintState = { status: "idle" | "printing" | "done" | "error"; message?: string };
@@ -71,9 +64,6 @@ export function PaymentDialog({
 	const [method, setMethod] = useState<PaymentMethod | null>(null);
 	const [installments, setInstallments] = useState(1);
 	const [amount, setAmount] = useState("");
-	// Maquininha avulsa: NSU e autorização do comprovante do cartão.
-	const [nsu, setNsu] = useState("");
-	const [authCode, setAuthCode] = useState("");
 	const [step, setStep] = useState<string | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const [result, setResult] = useState<DoneSale | null>(null);
@@ -81,11 +71,6 @@ export function PaymentDialog({
 	// NFC-e é opcional: o caixa marca quando o cliente quiser a nota.
 	const [wantNfce, setWantNfce] = useState(false);
 	const [nfceCpf, setNfceCpf] = useState(customerCpf ? formatCpf(customerCpf) : "");
-	// TEF (só no app Windows): todos os cartões da venda usam o mesmo documento.
-	const [tefEnabled, setTefEnabled] = useState(false);
-	const [tefDoc, setTefDoc] = useState(newTefDoc);
-	const [tefRunning, setTefRunning] = useState(false);
-	const [tefMessage, setTefMessage] = useState<{ kind: "error" | "info"; text: string } | null>(null);
 	const nfceDigits = onlyDigits(nfceCpf);
 	const nfceCpfOk = !wantNfce || nfceDigits.length === 0 || isValidCpf(nfceDigits);
 
@@ -109,13 +94,6 @@ export function PaymentDialog({
 	}, [result]);
 
 	useEffect(() => {
-		void tefBridge()
-			?.info()
-			.then((i) => setTefEnabled(i.enabled))
-			.catch(() => setTefEnabled(false));
-	}, []);
-
-	useEffect(() => {
 		let cancelled = false;
 		fetchPaymentMethods()
 			.then((list) => !cancelled && setMethods(list))
@@ -125,7 +103,7 @@ export function PaymentDialog({
 		};
 	}, []);
 
-	const busy = step !== null || tefRunning;
+	const busy = step !== null;
 	const paid = round2(parts.reduce((sum, p) => sum + p.amount, 0));
 	const remaining = round2(total - paid);
 
@@ -142,35 +120,20 @@ export function PaymentDialog({
 			: !isCash && typed > remaining + 0.001
 			? `Maior que o restante (${formatMoney(remaining)}).`
 			: null;
-	const isCard = !!method && isCardPayment(method);
-	const canTef = tefEnabled && isCard;
-	const cardMissing = isCard && (!nsu || !authCode);
 	const options = method ? installmentOptions(applied, method) : [1];
 	const chosenInstallments = options.includes(installments) ? installments : 1;
 	const draft: PaymentPart | null =
-		method && remaining > 0 && !amountError && applied > 0 && !cardMissing
-			? {
-					method,
-					installments: chosenInstallments,
-					amount: applied,
-					received: isCash ? round2(typed) : null,
-					cartao: isCard ? { nsu, autorizacao: authCode } : null,
-			  }
+		method && remaining > 0 && !amountError && applied > 0
+			? { method, installments: chosenInstallments, amount: applied, received: isCash ? round2(typed) : null }
 			: null;
 	const draftChange = draft && isCash ? round2(typed - remaining) : 0;
 	const finalParts = remaining <= 0 ? parts : draft && draft.amount >= remaining ? [...parts, draft] : null;
 	const canConfirm = !!finalParts && nfceCpfOk && !busy;
 
-	const resetCard = () => {
-		setNsu("");
-		setAuthCode("");
-	};
-
 	const choose = (m: PaymentMethod) => {
 		setMethod(m);
 		setInstallments(1);
 		setAmount("");
-		resetCard();
 	};
 
 	const addPart = () => {
@@ -179,108 +142,21 @@ export function PaymentDialog({
 		setMethod(null);
 		setInstallments(1);
 		setAmount("");
-		resetCard();
 	};
 
-	const isTefPart = (p: PaymentPart) => p.cartao?.captura === "tef";
-	const hasTef = parts.some(isTefPart);
+	const removePart = (index: number) => setParts((list) => list.filter((_, i) => i !== index));
 
-	/**
-	 * Desfaz no SiTef todos os cartões do TEF desta venda (o manual não permite
-	 * desfazer só um) e tira esses cartões da lista.
-	 */
-	const undoTef = async (reason: string) => {
-		const tef = tefBridge();
-		const res = tef
-			? await tef.finish({ confirma: false, doc: tefDoc })
-			: { ok: false, error: "TEF indisponível." };
-		setParts((list) => list.filter((p) => !isTefPart(p)));
-		setTefDoc(newTefDoc());
-		setTefMessage(
-			res.ok
-				? { kind: "info", text: `${reason} Os cartões cobrados no TEF foram desfeitos (estornados).` }
-				: {
-						kind: "error",
-						text: `${reason} Não foi possível desfazer o TEF: ${res.error}. Confira no SiTef.`,
-				  },
-		);
-	};
-
-	const removePart = (index: number) => {
-		if (isTefPart(parts[index])) {
-			void undoTef("Cartão removido.");
-			return;
-		}
-		setParts((list) => list.filter((_, i) => i !== index));
-	};
-
-	const close = async () => {
-		if (hasTef) {
-			setStep("Desfazendo o TEF…");
-			await undoTef("Venda não concluída.");
-			setStep(null);
-		}
-		onClose();
-	};
-
-	const confirm = async (list: PaymentPart[] | null = finalParts) => {
-		if (!list || !nfceCpfOk || step !== null) return;
+	const confirm = async () => {
+		if (!finalParts || !nfceCpfOk || busy) return;
 		setError(null);
 		setStep("Enviando…");
-		const usesTef = list.some(isTefPart);
 		try {
-			const done = await onConfirm(list, setStep);
-			if (usesTef) {
-				setStep("Confirmando o TEF…");
-				const res = await tefBridge()?.finish({ confirma: true, doc: tefDoc });
-				if (!res?.ok) {
-					done.warnings = [
-						...done.warnings,
-						`Venda gravada, mas o TEF não confirmou (${
-							res?.error ?? "TEF indisponível"
-						}). Confira a transação no SiTef.`,
-					];
-				}
-			}
-			setResult(done);
+			setResult(await onConfirm(finalParts, setStep));
 		} catch (e) {
 			setError((e as Error).message);
-			if (usesTef) await undoTef("A venda não foi gravada.");
 		} finally {
 			setStep(null);
 		}
-	};
-
-	// Cartão no pinpad: aprovado → entra como forma lançada; se cobre o total, conclui a venda.
-	const startTef = () => {
-		if (!method || !isCard || applied <= 0 || !!amountError || busy) return;
-		setTefMessage(null);
-		setTefRunning(true);
-	};
-	const tefApproved = (proof: CardProof) => {
-		setTefRunning(false);
-		if (!method) return;
-		const part: PaymentPart = {
-			method,
-			installments: chosenInstallments,
-			amount: applied,
-			received: null,
-			cartao: proof,
-		};
-		const next = [...parts, part];
-		setParts(next);
-		setMethod(null);
-		setInstallments(1);
-		setAmount("");
-		resetCard();
-		if (round2(total - next.reduce((sum, p) => sum + p.amount, 0)) <= 0) void confirm(next);
-	};
-	const tefFailed = (message: string) => {
-		setTefRunning(false);
-		setTefMessage({
-			kind: "error",
-			text: `TEF: ${message} Tente de novo ou use a maquininha avulsa (NSU e autorização abaixo).`,
-		});
 	};
 
 	if (result) {
@@ -363,17 +239,7 @@ export function PaymentDialog({
 	}
 
 	return (
-		<Modal title="Pagamento" size="xl" onClose={busy ? undefined : () => void close()}>
-			{tefRunning && method && isCard && (
-				<TefDialog
-					tipo={method.tipo === "debito" ? "debito" : "credito"}
-					amount={applied}
-					installments={chosenInstallments}
-					doc={tefDoc}
-					onDone={tefApproved}
-					onFail={tefFailed}
-				/>
-			)}
+		<Modal title="Pagamento" size="xl" onClose={busy ? undefined : onClose}>
 			<div className="grid gap-6 md:grid-cols-[minmax(0,1fr)_320px]">
 				{/* Escolha da forma */}
 				<div className="space-y-5">
@@ -485,69 +351,6 @@ export function PaymentDialog({
 										</div>
 									)}
 
-									{canTef && (
-										<button
-											onClick={startTef}
-											disabled={busy || applied <= 0 || !!amountError}
-											className="flex w-full items-center justify-center gap-2 rounded-xl bg-white px-4 py-4 text-lg font-bold text-black hover:bg-neutral-200 disabled:opacity-50"
-										>
-											<CreditCard className="h-5 w-5" /> Cobrar {formatMoney(applied)} no TEF
-										</button>
-									)}
-									{tefMessage && (
-										<p
-											className={`rounded-xl p-3 text-sm ${
-												tefMessage.kind === "error"
-													? "bg-red-950 text-red-300"
-													: "bg-neutral-800 text-neutral-200"
-											}`}
-											role="alert"
-										>
-											{tefMessage.text}
-										</p>
-									)}
-
-									{isCard && (
-										<div className="space-y-2">
-											<span className="block text-sm text-neutral-400">
-												{canTef
-													? "TEF fora? Passe na maquininha avulsa e digite os dados do comprovante"
-													: "Comprovante da maquininha (passe o cartão e digite os dados do comprovante)"}
-											</span>
-											<div className="grid grid-cols-2 gap-3">
-												<label className="block">
-													<span className="mb-1 block text-xs text-neutral-500">NSU / DOC</span>
-													<input
-														inputMode="numeric"
-														value={nsu}
-														disabled={busy}
-														onChange={(e) => setNsu(normalizeNsu(e.target.value))}
-														placeholder="Ex.: 123456"
-														className={inputClass}
-													/>
-												</label>
-												<label className="block">
-													<span className="mb-1 block text-xs text-neutral-500">Autorização (AUT)</span>
-													<input
-														value={authCode}
-														disabled={busy}
-														onChange={(e) => setAuthCode(normalizeAuthCode(e.target.value))}
-														onKeyDown={(e) => {
-															if (e.key !== "Enter") return;
-															if (finalParts) void confirm();
-															else addPart();
-														}}
-														placeholder="Ex.: A1B2C3"
-														className={`${inputClass} uppercase`}
-													/>
-												</label>
-											</div>
-											{cardMissing && (
-												<p className="text-xs text-amber-400">Informe o NSU e a autorização para concluir.</p>
-											)}
-										</div>
-									)}
-
 									{draft && draft.amount < remaining && (
 										<button
 											onClick={addPart}
@@ -616,11 +419,6 @@ export function PaymentDialog({
 								<li key={i} className="flex items-center gap-2 text-sm">
 									<span className="min-w-0 flex-1">
 										<span className="block truncate text-neutral-200">{paymentLabel(p)}</span>
-										{p.cartao && (
-											<span className="block truncate text-xs text-neutral-500">
-												{cardProofLabel(p.cartao)}
-											</span>
-										)}
 										{p.received != null && p.received > p.amount && (
 											<span className="block text-xs text-neutral-500">
 												Recebido {formatMoney(p.received)} · troco{" "}
@@ -664,7 +462,7 @@ export function PaymentDialog({
 					)}
 
 					<button
-						onClick={() => void confirm()}
+						onClick={confirm}
 						disabled={!canConfirm}
 						className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-4 text-lg font-bold text-black hover:bg-emerald-400 disabled:bg-neutral-800 disabled:text-neutral-500"
 					>

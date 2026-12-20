@@ -8,7 +8,7 @@
  * Quando a NFC-e for integrada, este comprovante dá lugar ao DANFE NFC-e
  * (mesmo caminho de impressão, com chave de acesso e QR Code).
  */
-import { cardProofLabel, cashSummary, paymentLabel, paymentsLabel, type PaymentPart } from "./config";
+import { cashSummary, paymentLabel, paymentsLabel, type PaymentPart } from "./config";
 import { formatCpf, round2 } from "./format";
 import { type CartLine, type SaleResult } from "./sale";
 
@@ -45,21 +45,12 @@ export type Receipt = {
 	/** Resumo (rótulo único): mantido para apps desktop anteriores ao pagamento dividido. */
 	payment: { label: string; installments: number; installmentValue: number | null };
 	/** Cada forma usada na venda, com o valor pago nela. */
-	payments: {
-		label: string;
-		amount: number;
-		installments: number;
-		installmentValue: number | null;
-		/** Cartão: "NSU 123456 · Aut. A1B2C3" (vazio nas outras formas). */
-		cardProof?: string;
-	}[];
+	payments: { label: string; amount: number; installments: number; installmentValue: number | null }[];
 	cashReceived: number | null;
 	change: number | null;
 	cashbackEarned: { value: number; days: number | null } | null;
 	/** Abre a gaveta de dinheiro (vendas em dinheiro). */
 	openDrawer: boolean;
-	/** Via do cliente de cada cartão cobrado no TEF (texto pronto da CliSiTef). */
-	tefVias?: string[];
 };
 
 export function buildReceipt(args: {
@@ -97,7 +88,6 @@ export function buildReceipt(args: {
 			amount: p.amount,
 			installments,
 			installmentValue: installments > 1 ? round2(p.amount / installments) : null,
-			cardProof: cardProofLabel(p.cartao),
 		};
 	});
 	const single = payments.length === 1 ? payments[0] : null;
@@ -130,7 +120,6 @@ export function buildReceipt(args: {
 		change: args.result.change,
 		cashbackEarned: args.cashbackEarned > 0 ? { value: args.cashbackEarned, days: args.cashbackDays } : null,
 		openDrawer: cash != null,
-		tefVias: args.payments.map((p) => p.cartao?.viaCliente?.trim()).filter((v): v is string => !!v),
 	};
 }
 
@@ -199,7 +188,6 @@ export function receiptHtml(r: Receipt, paperWidthMm: 58 | 80 = 80): string {
 	.name .muted { margin-top: 1px; }
 	.info b { font-weight: 700; }
 	.title { font-weight: 700; margin: 2px 0; }
-	pre.tef { font: 10px/1.3 "Consolas", "Courier New", monospace; white-space: pre-wrap; margin: 0; }
 </style></head><body>
 	<div class="center">
 		${logoUrl() ? `<img class="logo" src="${logoUrl()}" alt="ORIENTE">` : `<div class="brand">ORIENTE</div>`}
@@ -240,16 +228,14 @@ export function receiptHtml(r: Receipt, paperWidthMm: 58 | 80 = 80): string {
 			? row("Forma de pagamento", r.payments[0].label) +
 			  (r.payments[0].installmentValue
 					? row("Parcelas", `${r.payments[0].installments}x de ${brl(r.payments[0].installmentValue)}`)
-					: "") +
-			  (r.payments[0].cardProof ? `<div class="muted">${esc(r.payments[0].cardProof)}</div>` : "")
+					: "")
 			: `<div class="info">Formas de pagamento:</div>${r.payments
 					.map(
 						(p) =>
 							row(`  ${p.label}`, brl(p.amount)) +
 							(p.installmentValue
 								? `<div class="muted">&nbsp;&nbsp;${p.installments}x de ${brl(p.installmentValue)}</div>`
-								: "") +
-							(p.cardProof ? `<div class="muted">&nbsp;&nbsp;${esc(p.cardProof)}</div>` : ""),
+								: ""),
 					)
 					.join("")}`
 	}
@@ -265,6 +251,5 @@ export function receiptHtml(r: Receipt, paperWidthMm: 58 | 80 = 80): string {
 	<hr>
 	<div class="center title">NÃO É DOCUMENTO FISCAL</div>
 	<div class="center muted">Obrigado pela preferência!</div>
-	${(r.tefVias ?? []).map((v) => `<hr><pre class="tef">${esc(v)}</pre>`).join("")}
 </body></html>`;
 }
